@@ -222,70 +222,59 @@ export function openDatabase({
   };
 }
 
+export function allocateBotUid(db: DatabaseSync): number {
+  const row = db
+    .prepare('SELECT COALESCE(MAX(uid), 90000) + 1 AS next_uid FROM users WHERE uid >= 90001')
+    .get() as { next_uid: number };
+  return row.next_uid;
+}
+
 /**
- * 严格遵守外键初始化顺序：
- * 1) 先插入 Bot 90001
- * 2) 再推高 groups 起点至 100001+（依赖 owner_uid = 90001 外键）
- * 3) 若人类用户表为空，初始化管理员 10001 并建立默认 dm:10001_90001 会话
+ * 外键安全的数据库初始化顺序（不再内置固定 Bot 账号）：
+ * 1) 若尚无人类用户，初始化管理员 10001
+ * 2) 使用已有用户作为临时 owner_uid 推高 groups 起点至 100001+ 并清理占位行
  */
 function bootstrapSequencesAndAdmin(db: DatabaseSync): InitializedAdmin | null {
   const now = Date.now();
+  let initializedAdmin: InitializedAdmin | null = null;
 
-  // 第 1 步：初始化 Bot 90001（必须先于 groups 起点初始化）
-  db.prepare(`
-    INSERT OR IGNORE INTO users (uid, role, nickname, avatar_url, password_hash, created_at)
-    VALUES (?, 'bot', ?, '', '-', ?)
-  `).run(BOT_DSH_UID, 'DSH', now);
-
-  // 第 2 步：推高 groups 起点至 100001+
-  const hasGroupSeq = db
-    .prepare("SELECT 1 FROM sqlite_sequence WHERE name = 'groups'")
-    .get();
-  if (!hasGroupSeq) {
-    db.exec(`
-      INSERT INTO groups (gid, title, owner_uid, created_at)
-        VALUES (100000, '__reserved__', ${BOT_DSH_UID}, 0);
-      DELETE FROM groups WHERE gid = 100000;
-    `);
-  }
-
-  // 第 3 步：若尚无人类用户，自动初始化管理员 10001
+  // 第 1 步：若尚无人类用户，自动初始化管理员 10001
   const humanCount = (
     db.prepare('SELECT COUNT(*) AS cnt FROM users WHERE uid < 90000').get() as { cnt: number }
   ).cnt;
 
-  if (humanCount > 0) {
-    return null;
+  if (humanCount === 0) {
+    const initialPassword = generateRandomPassword(14);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare(`
+        INSERT INTO users (uid, role, nickname, avatar_url, password_hash, created_at)
+        VALUES (?, 'admin', ?, '', ?, ?)
+      `).run(ADMIN_UID, '管理员', hashPassword(initialPassword), now);
+      db.exec('COMMIT');
+      initializedAdmin = { uid: ADMIN_UID, password: initialPassword };
+    } catch (err) {
+      db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
-  const initialPassword = generateRandomPassword(14);
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    db.prepare(`
-      INSERT INTO users (uid, role, nickname, avatar_url, password_hash, created_at)
-      VALUES (?, 'admin', ?, '', ?, ?)
-    `).run(ADMIN_UID, '管理员', hashPassword(initialPassword), now);
-
-    // 预建管理员与 DSH Bot 90001 的私聊会话
-    const dmId = `dm:${ADMIN_UID}_${BOT_DSH_UID}`;
-    db.prepare(`
-      INSERT OR IGNORE INTO rooms (id, type, title, last_seq, updated_at)
-      VALUES (?, 'dm', '', 0, ?)
-    `).run(dmId, now);
-    db.prepare(`
-      INSERT OR IGNORE INTO room_members (room_id, uid, role, read_seq, joined_at)
-      VALUES (?, ?, 'member', 0, ?)
-    `).run(dmId, ADMIN_UID, now);
-    db.prepare(`
-      INSERT OR IGNORE INTO room_members (room_id, uid, role, read_seq, joined_at)
-      VALUES (?, ?, 'member', 0, ?)
-    `).run(dmId, BOT_DSH_UID, now);
-
-    db.exec('COMMIT');
-  } catch (err) {
-    db.exec('ROLLBACK');
-    throw err;
+  // 第 2 步：推高 groups 起点至 100001+（依赖任意已存在的 user 外键）
+  const hasGroupSeq = db
+    .prepare("SELECT 1 FROM sqlite_sequence WHERE name = 'groups'")
+    .get();
+  if (!hasGroupSeq) {
+    const anyUser = db.prepare('SELECT uid FROM users ORDER BY uid ASC LIMIT 1').get() as
+      | { uid: number }
+      | undefined;
+    if (anyUser) {
+      db.exec(`
+        INSERT INTO groups (gid, title, owner_uid, created_at)
+          VALUES (100000, '__reserved__', ${anyUser.uid}, 0);
+        DELETE FROM groups WHERE gid = 100000;
+      `);
+    }
   }
 
-  return { uid: ADMIN_UID, password: initialPassword };
+  return initializedAdmin;
 }

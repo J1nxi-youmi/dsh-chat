@@ -16,6 +16,9 @@
     "cli": "tsx cli.ts",
     "reset-password": "tsx cli.ts reset-password",
     "create-invite": "tsx cli.ts create-invite",
+    "create-bot": "tsx cli.ts create-bot",
+    "update-bot": "tsx cli.ts update-bot",
+    "delete-bot": "tsx cli.ts delete-bot",
     "create-bot-token": "tsx cli.ts create-bot-token"
   },
   "dependencies": {

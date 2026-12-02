@@ -22,15 +22,18 @@ import {
 } from 'lucide-react';
 import { ApiError, QingyuApiClient } from '../services/api';
 import {
+  clearCachedMessages,
   getCachedMessages,
   getCachedRooms,
   getCustomStickers,
   getHiddenMessageIds,
+  getHiddenRoomIds,
   getTranscriptCache,
   saveCachedMessages,
   saveCachedRooms,
   saveCustomStickers,
   saveHiddenMessageIds,
+  saveHiddenRoomIds,
   saveTranscriptCache,
 } from '../services/storage';
 import { QingyuWsClient } from '../services/ws';
@@ -76,6 +79,12 @@ interface ContextMenuState {
   x: number;
   y: number;
   msg: MessageDTO;
+}
+
+interface RoomContextMenuState {
+  x: number;
+  y: number;
+  room: RoomItem;
 }
 
 function generateClientMsgId(): string {
@@ -184,10 +193,12 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
   const [showStickerPanel, setShowStickerPanel] = useState(false);
   const [stickers, setStickers] = useState<CustomStickerItem[]>([]);
   const [hiddenMsgIds, setHiddenMsgIds] = useState<Set<string>>(new Set());
+  const [hiddenRoomIds, setHiddenRoomIds] = useState<Set<string>>(new Set());
   const [transcripts, setTranscripts] = useState<Record<string, string>>({});
   const [transcribingIds, setTranscribingIds] = useState<Set<string>>(new Set());
   const [lightbox, setLightbox] = useState<{ src: string; filename?: string } | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [roomContextMenu, setRoomContextMenu] = useState<RoomContextMenuState | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [pendingFriendCount, setPendingFriendCount] = useState(0);
 
@@ -215,8 +226,11 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
   roomsRef.current = rooms;
 
   const totalUnread = useMemo(
-    () => rooms.reduce((sum, r) => sum + (r.unread_count || 0), 0),
-    [rooms],
+    () =>
+      rooms
+        .filter((r) => !hiddenRoomIds.has(r.id))
+        .reduce((sum, r) => sum + (r.unread_count || 0), 0),
+    [rooms, hiddenRoomIds],
   );
 
   // Ctrl+K 全局快捷搜索 + 点击空白关闭右键菜单/表情面板
@@ -231,11 +245,13 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
         }, 0);
       } else if (e.key === 'Escape') {
         setContextMenu(null);
+        setRoomContextMenu(null);
         setShowStickerPanel(false);
       }
     };
     const onGlobalClick = () => {
       setContextMenu(null);
+      setRoomContextMenu(null);
     };
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('click', onGlobalClick);
@@ -335,21 +351,28 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
   useEffect(() => {
     let cancelled = false;
     const bootstrap = async () => {
-      const [cachedRooms, savedStickers, savedHidden, savedTranscripts] = await Promise.all([
-        getCachedRooms(server.host),
-        getCustomStickers(server.host),
-        getHiddenMessageIds(server.host),
-        getTranscriptCache(server.host),
-      ]);
+      const [cachedRooms, savedStickers, savedHidden, savedHiddenRooms, savedTranscripts] =
+        await Promise.all([
+          getCachedRooms(server.host),
+          getCustomStickers(server.host),
+          getHiddenMessageIds(server.host),
+          getHiddenRoomIds(server.host),
+          getTranscriptCache(server.host),
+        ]);
       if (cancelled) return;
 
       setStickers(savedStickers);
       setHiddenMsgIds(new Set(savedHidden));
+      setHiddenRoomIds(new Set(savedHiddenRooms));
       setTranscripts(savedTranscripts);
 
       if (cachedRooms.length > 0) {
         setRooms(cachedRooms);
-        setActiveRoomId((prev) => prev ?? cachedRooms[0].id);
+        const hiddenSet = new Set(savedHiddenRooms);
+        const firstVisible = cachedRooms.find((r) => !hiddenSet.has(r.id));
+        if (firstVisible) {
+          setActiveRoomId((prev) => prev ?? firstVisible.id);
+        }
       }
 
       try {
@@ -415,6 +438,14 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
         if (event.type === 'msg.new') {
           const msg = event.message;
           const roomId = event.room_id || msg.room_id;
+          // 收到该会话的新消息时自动取消隐藏
+          setHiddenRoomIds((prev) => {
+            if (!prev.has(roomId)) return prev;
+            const next = new Set(prev);
+            next.delete(roomId);
+            void saveHiddenRoomIds(server.host, Array.from(next));
+            return next;
+          });
           const existing = messagesRef.current[roomId] ?? [];
           const localMax = existing.reduce((max, item) => (item.seq > max ? item.seq : max), 0);
 
@@ -531,12 +562,13 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
   );
 
   const filteredRooms = useMemo(() => {
+    const visible = rooms.filter((r) => !hiddenRoomIds.has(r.id));
     const q = roomSearch.trim().toLowerCase();
-    if (!q) return rooms;
-    return rooms.filter(
+    if (!q) return visible;
+    return visible.filter(
       (r) => r.title.toLowerCase().includes(q) || r.id.toLowerCase().includes(q),
     );
-  }, [rooms, roomSearch]);
+  }, [rooms, hiddenRoomIds, roomSearch]);
 
   const allVisibleRoomMessages = useMemo(() => {
     const raw = activeRoomId ? (messagesByRoom[activeRoomId] ?? []) : [];
@@ -890,9 +922,37 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
   };
 
   const handleOpenRoomFromContacts = async (roomId: string) => {
+    setHiddenRoomIds((prev) => {
+      if (!prev.has(roomId)) return prev;
+      const next = new Set(prev);
+      next.delete(roomId);
+      void saveHiddenRoomIds(server.host, Array.from(next));
+      return next;
+    });
     setNavTab('messages');
     await refreshRooms();
     setActiveRoomId(roomId);
+  };
+
+  const handleRemoveRoomLocally = (room: RoomItem) => {
+    setHiddenRoomIds((prev) => {
+      const next = new Set(prev);
+      next.add(room.id);
+      void saveHiddenRoomIds(server.host, Array.from(next));
+      return next;
+    });
+    void clearCachedMessages(server.host, room.id);
+    setMessagesByRoom((prev) => {
+      if (!(room.id in prev)) return prev;
+      const next = { ...prev };
+      delete next[room.id];
+      return next;
+    });
+    if (activeRoomId === room.id) {
+      const nextVisible = rooms.find((r) => r.id !== room.id && !hiddenRoomIds.has(r.id));
+      setActiveRoomId(nextVisible?.id ?? null);
+    }
+    onNotify(`已删除会话「${room.title || room.id}」（有新消息时会自动恢复）`);
   };
 
   return (
@@ -1007,6 +1067,11 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
                       type="button"
                       className={`room-item ${room.id === activeRoomId ? 'active' : ''}`}
                       onClick={() => setActiveRoomId(room.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        setContextMenu(null);
+                        setRoomContextMenu({ x: e.clientX, y: e.clientY, room });
+                      }}
                     >
                       <Avatar name={room.title} src={api.resolveUrl(room.avatar_url)} size={40} />
                       <div className="room-body">
@@ -1478,6 +1543,41 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
             )}
           </main>
         </>
+      )}
+
+      {/* 会话列表右键菜单 */}
+      {roomContextMenu && (
+        <div
+          className="context-menu"
+          style={{
+            left: Math.min(roomContextMenu.x, window.innerWidth - 170),
+            top: Math.min(roomContextMenu.y, window.innerHeight - 130),
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {roomContextMenu.room.unread_count > 0 && (
+            <button
+              type="button"
+              className="context-menu-item"
+              onClick={() => {
+                void markRoomRead(roomContextMenu.room.id, roomContextMenu.room.last_seq);
+                setRoomContextMenu(null);
+              }}
+            >
+              <MessageSquare size={14} /> 标记为已读
+            </button>
+          )}
+          <button
+            type="button"
+            className="context-menu-item danger"
+            onClick={() => {
+              handleRemoveRoomLocally(roomContextMenu.room);
+              setRoomContextMenu(null);
+            }}
+          >
+            <Trash2 size={14} /> 删除会话
+          </button>
+        </div>
       )}
 
       {/* 消息气泡右键菜单 */}

@@ -157,3 +157,17 @@ export async function saveTranscriptCache(
 ): Promise<void> {
   await rawSet(hostNamespace(host), 'voice_transcripts', cache);
 }
+
+// ---- 本地隐藏（移除）的会话 ID（按 host 隔离） ----
+
+export async function getHiddenRoomIds(host: string): Promise<string[]> {
+  return (await rawGet<string[]>(hostNamespace(host), 'hidden_rooms')) ?? [];
+}
+
+export async function saveHiddenRoomIds(host: string, ids: string[]): Promise<void> {
+  await rawSet(hostNamespace(host), 'hidden_rooms', ids);
+}
+
+export async function clearCachedMessages(host: string, roomId: string): Promise<void> {
+  await rawDelete(hostNamespace(host), `msgs_${roomId}`);
+}

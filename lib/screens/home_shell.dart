@@ -8,6 +8,7 @@ import '../theme/qingyu_theme.dart';
 import '../widgets/profile_dialog.dart';
 import '../widgets/user_avatar.dart';
 import 'chat_screen.dart';
+import 'contacts_screen.dart';
 import 'settings_screen.dart';
 
 /// 响应式主界面：宽屏（桌面端）双栏布局，窄屏（移动端）单栏会话列表 + 聊天页。
@@ -37,6 +38,8 @@ class _HomeShellState extends State<HomeShell> {
   StreamSubscription<void>? _subscription;
   List<Conversation> _conversations = const <Conversation>[];
   String? _selectedId;
+  int _mobileTabIndex = 0;
+  int _pendingFriendCount = 0;
   bool _loading = true;
   String? _errorText;
 
@@ -54,6 +57,38 @@ class _HomeShellState extends State<HomeShell> {
       await widget.backend.fetchProfile();
     } catch (_) {}
     await _loadConversations();
+    try {
+      final friends = await widget.backend.fetchFriends();
+      if (mounted) {
+        setState(() => _pendingFriendCount = friends.incomingRequests.length);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _openRoomById(String roomId) async {
+    await _loadConversations(silent: true);
+    if (!mounted) return;
+    Conversation? target;
+    for (final c in _conversations) {
+      if (c.id == roomId) {
+        target = c;
+        break;
+      }
+    }
+    setState(() {
+      _mobileTabIndex = 0;
+      _selectedId = roomId;
+    });
+    if (target != null && MediaQuery.of(context).size.width < 760) {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ChatScreen(
+            backend: widget.backend,
+            conversation: target!,
+          ),
+        ),
+      );
+    }
   }
 
   @override
@@ -134,9 +169,63 @@ class _HomeShellState extends State<HomeShell> {
       builder: (context, constraints) {
         final isDesktop = constraints.maxWidth >= 760;
         if (!isDesktop) {
+          final groups = _conversations
+              .where((c) => c.type == ConversationType.group)
+              .toList();
+          final totalUnread = _conversations.fold<int>(
+            0,
+            (sum, c) => sum + c.unreadCount,
+          );
           return Scaffold(
             appBar: _buildAppBar(context),
-            body: _buildConversationList(isDesktop: false),
+            body: _mobileTabIndex == 0
+                ? _buildConversationList(isDesktop: false)
+                : ContactsView(
+                    backend: widget.backend,
+                    groups: groups,
+                    onOpenRoom: (roomId) => _openRoomById(roomId),
+                    onRefreshNeeded: () => _loadConversations(silent: true),
+                    onPendingCountChanged: (count) {
+                      if (mounted) setState(() => _pendingFriendCount = count);
+                    },
+                  ),
+            bottomNavigationBar: NavigationBar(
+              selectedIndex: _mobileTabIndex,
+              onDestinationSelected: (idx) =>
+                  setState(() => _mobileTabIndex = idx),
+              destinations: <NavigationDestination>[
+                NavigationDestination(
+                  icon: totalUnread > 0
+                      ? Badge(
+                          label: Text('$totalUnread'),
+                          child: const Icon(Icons.chat_bubble_outline),
+                        )
+                      : const Icon(Icons.chat_bubble_outline),
+                  selectedIcon: totalUnread > 0
+                      ? Badge(
+                          label: Text('$totalUnread'),
+                          child: const Icon(Icons.chat_bubble),
+                        )
+                      : const Icon(Icons.chat_bubble),
+                  label: '消息',
+                ),
+                NavigationDestination(
+                  icon: _pendingFriendCount > 0
+                      ? Badge(
+                          label: Text('$_pendingFriendCount'),
+                          child: const Icon(Icons.contacts_outlined),
+                        )
+                      : const Icon(Icons.contacts_outlined),
+                  selectedIcon: _pendingFriendCount > 0
+                      ? Badge(
+                          label: Text('$_pendingFriendCount'),
+                          child: const Icon(Icons.contacts),
+                        )
+                      : const Icon(Icons.contacts),
+                  label: '联系人',
+                ),
+              ],
+            ),
           );
         }
 

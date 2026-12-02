@@ -10,7 +10,7 @@ enum HandshakeErrorKind {
   /// 网络不可达、DNS 失败、超时或服务器拒绝连接
   cannotConnect,
 
-  /// 返回内容不符合青屿协议，或 api 地址与请求域名不同源
+  /// 返回内容不符合青屿协议，或 api/ws 地址与请求域名不同源
   notQingyuServer,
 
   /// 服务器协议版本与当前客户端不兼容
@@ -47,12 +47,19 @@ class HandshakeService {
 
   static int _effectivePort(Uri uri) {
     if (uri.hasPort) return uri.port;
-    return uri.scheme == 'https' ? 443 : 80;
+    final s = uri.scheme.toLowerCase();
+    if (s == 'https' || s == 'wss') return 443;
+    return 80;
   }
 
   static bool isSameOrigin(Uri a, Uri b) {
     return a.scheme.toLowerCase() == b.scheme.toLowerCase() &&
         a.host.toLowerCase() == b.host.toLowerCase() &&
+        _effectivePort(a) == _effectivePort(b);
+  }
+
+  static bool isSameHostAndPort(Uri a, Uri b) {
+    return a.host.toLowerCase() == b.host.toLowerCase() &&
         _effectivePort(a) == _effectivePort(b);
   }
 
@@ -130,7 +137,7 @@ class HandshakeService {
     );
   }
 
-  /// 真实请求 GET /api/handshake（5 秒超时），区分 3 种错误并校验 api 同源。
+  /// 请求 GET /api/handshake（5 秒超时），严格对齐青屿 v2.3 握手协议。
   Future<ServerInfo> handshake(
     String rawInput, {
     bool isDebug = kDebugMode,
@@ -144,26 +151,33 @@ class HandshakeService {
         handshakeUri,
         headers: const {
           'Accept': 'application/json',
-          'X-Qingyu-Client': 'flutter',
+          'X-Qingyu-Client': 'flutter-android',
         },
       ).timeout(timeout);
     } on TimeoutException {
       throw const HandshakeException(
         kind: HandshakeErrorKind.cannotConnect,
-        message: '连接服务器超时（5 秒），请检查域名或网络状态',
+        message: '连不上这台服务器，检查地址或网络',
       );
     } catch (e) {
       throw HandshakeException(
         kind: HandshakeErrorKind.cannotConnect,
-        message: '无法连接到服务器，请检查域名、网络或证书配置',
+        message: '连不上这台服务器，检查地址或网络',
         detail: e.toString(),
+      );
+    }
+
+    if (response.statusCode == 429) {
+      throw const HandshakeException(
+        kind: HandshakeErrorKind.cannotConnect,
+        message: '请求过于频繁，请稍后再试',
       );
     }
 
     if (response.statusCode != 200) {
       throw HandshakeException(
         kind: HandshakeErrorKind.notQingyuServer,
-        message: '目标地址不是有效的青屿服务器',
+        message: '这个地址不是青屿服务器',
         detail: 'HTTP ${response.statusCode}',
       );
     }
@@ -174,67 +188,71 @@ class HandshakeService {
     } catch (_) {
       throw const HandshakeException(
         kind: HandshakeErrorKind.notQingyuServer,
-        message: '目标地址不是青屿服务器（返回内容不是合法 JSON）',
+        message: '这个地址不是青屿服务器',
       );
     }
 
     if (decoded is! Map<String, dynamic>) {
       throw const HandshakeException(
         kind: HandshakeErrorKind.notQingyuServer,
-        message: '目标地址不是青屿服务器（握手响应结构异常）',
+        message: '这个地址不是青屿服务器',
       );
     }
 
-    final protocol = (decoded['protocol'] ??
-            decoded['app'] ??
-            decoded['product'] ??
-            decoded['service'] ??
-            '')
-        .toString()
-        .toLowerCase();
-    final isQingyuProtocol = protocol == 'qingyu' ||
-        protocol == 'qingyu-im' ||
-        protocol == 'qingyu_im';
-
+    final ok = decoded['ok'] == true;
+    final protoNum = decoded['proto'];
+    final minClientNum = decoded['min_client'];
     final apiRaw = decoded['api']?.toString().trim() ?? '';
-    if (!isQingyuProtocol || apiRaw.isEmpty) {
+    final wsRaw = decoded['ws']?.toString().trim() ?? '';
+
+    if (!ok ||
+        protoNum is! num ||
+        minClientNum is! num ||
+        apiRaw.isEmpty ||
+        wsRaw.isEmpty) {
       throw const HandshakeException(
         kind: HandshakeErrorKind.notQingyuServer,
-        message: '该域名不是青屿服务器（缺少青屿握手标识或 API 地址）',
+        message: '这个地址不是青屿服务器',
       );
     }
 
     final Uri resolvedApiUri;
+    final Uri resolvedWsUri;
     try {
       final parsedApi = Uri.parse(apiRaw);
+      final parsedWs = Uri.parse(wsRaw);
       resolvedApiUri = parsedApi.hasScheme ? parsedApi : baseUri.resolve(apiRaw);
+      resolvedWsUri = parsedWs.hasScheme
+          ? parsedWs
+          : baseUri.replace(
+              scheme: baseUri.scheme == 'https' ? 'wss' : 'ws',
+              path: wsRaw,
+            );
     } catch (_) {
       throw const HandshakeException(
         kind: HandshakeErrorKind.notQingyuServer,
-        message: '服务器返回的 API 地址无效，拒绝连接',
+        message: '这个地址不是青屿服务器',
       );
     }
 
-    if (!isSameOrigin(baseUri, resolvedApiUri)) {
+    final expectedWsScheme = baseUri.scheme == 'https' ? 'wss' : 'ws';
+    if (!isSameOrigin(baseUri, resolvedApiUri) ||
+        !isSameHostAndPort(baseUri, resolvedWsUri) ||
+        resolvedWsUri.scheme.toLowerCase() != expectedWsScheme) {
       throw HandshakeException(
         kind: HandshakeErrorKind.notQingyuServer,
-        message: '安全校验失败：服务器返回的 API 地址与请求域名不同源',
+        message: '安全校验失败：服务器返回的 API 或 WS 地址与请求域名不同源',
         detail: '期望 ${baseUri.origin}，实际 ${resolvedApiUri.origin}',
       );
     }
 
-    final versionRaw = (decoded['protocol_version'] ??
-            decoded['protocolVersion'] ??
-            decoded['version'] ??
-            '')
-        .toString()
-        .trim();
-    final major = _parseMajorVersion(versionRaw);
-    if (major == null || major != supportedProtocolMajor) {
+    final proto = protoNum.toInt();
+    final minClient = minClientNum.toInt();
+    if (minClient > supportedProtocolMajor) {
       throw HandshakeException(
         kind: HandshakeErrorKind.versionMismatch,
-        message: '协议版本不匹配：当前客户端仅支持 v$supportedProtocolMajor.x 服务器',
-        detail: versionRaw.isEmpty ? '服务器未提供版本号' : '服务器版本：$versionRaw',
+        message: '服务器版本不匹配，请升级客户端',
+        detail: '服务器最低要求 proto $minClient，当前客户端为 $supportedProtocolMajor',
       );
     }
 
@@ -245,21 +263,24 @@ class HandshakeService {
         .toString()
         .trim();
 
+    final registerRaw = (decoded['register'] ?? 'invite').toString().trim();
+    final registerMode = (registerRaw == 'open' ||
+            registerRaw == 'closed' ||
+            registerRaw == 'invite')
+        ? registerRaw
+        : 'invite';
+
     return ServerInfo(
       name: serverName.isEmpty ? baseUri.host : serverName,
       host: canonicalHostKey(baseUri),
       baseUri: baseUri,
       apiUri: resolvedApiUri,
-      protocolVersion: versionRaw,
+      wsUri: resolvedWsUri,
+      protocolVersion: 'v$proto',
+      proto: proto,
+      minClient: minClient,
+      registerMode: registerMode,
     );
-  }
-
-  static int? _parseMajorVersion(String raw) {
-    if (raw.isEmpty) return null;
-    final cleaned =
-        raw.startsWith('v') || raw.startsWith('V') ? raw.substring(1) : raw;
-    final majorPart = cleaned.split('.').first;
-    return int.tryParse(majorPart);
   }
 
   void dispose() {

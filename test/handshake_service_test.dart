@@ -44,16 +44,19 @@ void main() {
     });
   });
 
-  group('HandshakeService.handshake', () {
-    test('合法同源青屿服务器握手成功', () async {
+  group('HandshakeService.handshake (v2.3)', () {
+    test('合法同源青屿 v2.3 服务器握手成功', () async {
       final client = MockClient((request) async {
         expect(request.url.toString(), 'https://chat.example.com/api/handshake');
         return http.Response(
           jsonEncode(<String, dynamic>{
-            'protocol': 'qingyu',
-            'protocol_version': '1.0',
+            'ok': true,
             'server_name': '青屿测试服',
-            'api': 'https://chat.example.com/api',
+            'proto': 1,
+            'min_client': 1,
+            'api': 'https://chat.example.com',
+            'ws': 'wss://chat.example.com/ws',
+            'register': 'invite',
           }),
           200,
           headers: const {'content-type': 'application/json; charset=utf-8'},
@@ -64,17 +67,23 @@ void main() {
       final info = await service.handshake('chat.example.com', isDebug: false);
       expect(info.name, '青屿测试服');
       expect(info.host, 'chat.example.com');
-      expect(info.apiUri.toString(), 'https://chat.example.com/api');
-      expect(info.protocolVersion, '1.0');
+      expect(info.apiUri.toString(), 'https://chat.example.com');
+      expect(info.wsUri.toString(), 'wss://chat.example.com/ws');
+      expect(info.registerMode, 'invite');
+      expect(info.proto, 1);
     });
 
-    test('返回的 api 与请求域名不同源时拒绝连接', () async {
+    test('返回的 api 或 ws 与请求域名不同源时拒绝连接', () async {
       final client = MockClient((_) async {
         return http.Response(
           jsonEncode(<String, dynamic>{
-            'protocol': 'qingyu',
-            'protocol_version': '1.0',
-            'api': 'https://evil.example.org/api',
+            'ok': true,
+            'server_name': '青屿',
+            'proto': 1,
+            'min_client': 1,
+            'api': 'https://evil.example.org',
+            'ws': 'wss://chat.example.com/ws',
+            'register': 'invite',
           }),
           200,
         );
@@ -93,13 +102,17 @@ void main() {
       );
     });
 
-    test('协议版本不匹配时返回 versionMismatch', () async {
+    test('min_client 大于客户端支持版本时返回 versionMismatch', () async {
       final client = MockClient((_) async {
         return http.Response(
           jsonEncode(<String, dynamic>{
-            'protocol': 'qingyu',
-            'protocol_version': '2.0',
-            'api': '/api',
+            'ok': true,
+            'server_name': '青屿',
+            'proto': 2,
+            'min_client': 2,
+            'api': 'https://chat.example.com',
+            'ws': 'wss://chat.example.com/ws',
+            'register': 'invite',
           }),
           200,
         );

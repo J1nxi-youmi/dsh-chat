@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -67,6 +69,8 @@ class _ChatPaneState extends State<ChatPane> {
   StreamSubscription<void>? _subscription;
   Timer? _highlightTimer;
   List<ChatMessage> _messages = const <ChatMessage>[];
+  final Map<String, String> _transcripts = <String, String>{};
+  final Set<String> _transcribingIds = <String>{};
   bool _loading = true;
   bool _sending = false;
   ChatMessage? _replyTarget;
@@ -116,6 +120,14 @@ class _ChatPaneState extends State<ChatPane> {
         _messages = list;
         _loading = false;
       });
+      if (list.isNotEmpty) {
+        unawaited(
+          widget.backend.markRoomRead(
+            conversationId: widget.conversation.id,
+            readSeq: list.last.seq,
+          ),
+        );
+      }
       if (shouldScroll) {
         _scrollToBottom();
       }
@@ -406,6 +418,11 @@ class _ChatPaneState extends State<ChatPane> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                IconButton(
+                  onPressed: _sending ? null : _pickAndSendFile,
+                  icon: const Icon(Icons.attach_file_rounded),
+                  tooltip: '发送图片或文件',
+                ),
                 Expanded(
                   child: TextField(
                     controller: _inputController,
@@ -439,6 +456,104 @@ class _ChatPaneState extends State<ChatPane> {
           ),
         ),
       ],
+    );
+  }
+
+  Future<void> _pickAndSendFile() async {
+    if (_sending) return;
+    final picked = await FilePicker.platform.pickFiles(withData: true);
+    if (picked == null || picked.files.isEmpty) return;
+    final file = picked.files.first;
+    List<int>? bytes = file.bytes;
+    if (bytes == null && file.path != null) {
+      bytes = await File(file.path!).readAsBytes();
+    }
+    if (bytes == null || bytes.isEmpty) return;
+
+    final name = file.name;
+    final lower = name.toLowerCase();
+    final isImage = lower.endsWith('.png') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg') ||
+        lower.endsWith('.webp');
+    final kind = isImage ? 'image' : 'file';
+    final contentType = lower.endsWith('.png')
+        ? 'image/png'
+        : lower.endsWith('.webp')
+            ? 'image/webp'
+            : (lower.endsWith('.jpg') || lower.endsWith('.jpeg'))
+                ? 'image/jpeg'
+                : 'application/octet-stream';
+
+    setState(() => _sending = true);
+    try {
+      final att = await widget.backend.uploadMedia(
+        bytes: bytes,
+        filename: name,
+        kind: kind,
+        contentType: contentType,
+      );
+      await widget.backend.sendMessage(
+        conversationId: widget.conversation.id,
+        content: _inputController.text.trim(),
+        attachments: <MessageAttachment>[att],
+      );
+      _inputController.clear();
+      setState(() => _replyTarget = null);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _transcribeVoice(String mediaId) async {
+    if (_transcribingIds.contains(mediaId)) return;
+    setState(() => _transcribingIds.add(mediaId));
+    try {
+      final text = await widget.backend.transcribeMedia(mediaId);
+      if (!mounted) return;
+      setState(() => _transcripts[mediaId] = text);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _transcribingIds.remove(mediaId));
+      }
+    }
+  }
+
+  void _openImageViewer(String url) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog.fullscreen(
+        backgroundColor: Colors.black87,
+        child: Stack(
+          children: [
+            Center(
+              child: InteractiveViewer(
+                minScale: 0.5,
+                maxScale: 4,
+                child: Image.network(url),
+              ),
+            ),
+            Positioned(
+              top: 36,
+              right: 16,
+              child: IconButton.filledTonal(
+                onPressed: () => Navigator.of(ctx).pop(),
+                icon: const Icon(Icons.close),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -587,7 +702,26 @@ class _ChatPaneState extends State<ChatPane> {
                           bottomRight: Radius.circular(isMine ? 4 : 16),
                         ),
                       ),
-                      child: _buildFormattedText(theme, colors, msg, textColor),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (msg.content.trim().isNotEmpty)
+                            _buildFormattedText(theme, colors, msg, textColor),
+                          if (msg.attachments.isNotEmpty) ...[
+                            if (msg.content.trim().isNotEmpty)
+                              const SizedBox(height: 8),
+                            ...msg.attachments.map(
+                              (att) => _buildAttachmentWidget(
+                                theme,
+                                colors,
+                                att,
+                                textColor,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -599,6 +733,107 @@ class _ChatPaneState extends State<ChatPane> {
             avatar,
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _buildAttachmentWidget(
+    ThemeData theme,
+    ColorScheme colors,
+    MessageAttachment att,
+    Color textColor,
+  ) {
+    final url = widget.backend.resolveProtectedMediaUrl(att.id);
+    if (att.kind == 'image') {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: GestureDetector(
+          onTap: () => _openImageViewer(url),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(10),
+            child: Image.network(
+              url,
+              width: 200,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) => Text(
+                '[图片加载失败]',
+                style: TextStyle(color: textColor),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (att.kind == 'voice') {
+      final sec = (att.duration ?? 1).round().clamp(1, 3600);
+      final transcript = _transcripts[att.id];
+      final busy = _transcribingIds.contains(att.id);
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.graphic_eq, size: 18, color: textColor),
+                const SizedBox(width: 6),
+                Text('语音消息 $sec"', style: TextStyle(color: textColor)),
+                const SizedBox(width: 10),
+                if (transcript == null)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      minimumSize: const Size(0, 28),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      foregroundColor: textColor,
+                    ),
+                    onPressed: busy ? null : () => _transcribeVoice(att.id),
+                    child: Text(busy ? '转写中...' : '转文字'),
+                  ),
+              ],
+            ),
+            if (transcript != null) ...[
+              const SizedBox(height: 6),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: colors.surface.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  transcript,
+                  style: theme.textTheme.bodySmall?.copyWith(color: textColor),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: InkWell(
+        onTap: () => _openExternalUrl(url),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.insert_drive_file_outlined, size: 18, color: textColor),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(
+                att.name ?? '附件 ${att.id}',
+                style: TextStyle(
+                  color: textColor,
+                  decoration: TextDecoration.underline,
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

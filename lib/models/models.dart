@@ -4,14 +4,22 @@ class ServerInfo {
     required this.host,
     required this.baseUri,
     required this.apiUri,
+    required this.wsUri,
     required this.protocolVersion,
+    this.proto = 1,
+    this.minClient = 1,
+    this.registerMode = 'invite',
   });
 
   final String name;
   final String host;
   final Uri baseUri;
   final Uri apiUri;
+  final Uri wsUri;
   final String protocolVersion;
+  final int proto;
+  final int minClient;
+  final String registerMode;
 }
 
 class UserProfile {
@@ -19,13 +27,17 @@ class UserProfile {
     required this.uid,
     required this.nickname,
     this.avatarUrl,
-    this.role = 'user',
+    this.role = 'member',
+    this.createdAt,
+    this.friendshipStatus,
   });
 
   final String uid;
   final String nickname;
   final String? avatarUrl;
   final String role;
+  final DateTime? createdAt;
+  final String? friendshipStatus;
 
   String get displayName => nickname.trim().isEmpty ? uid : nickname.trim();
 
@@ -34,12 +46,16 @@ class UserProfile {
     String? avatarUrl,
     bool clearAvatar = false,
     String? role,
+    DateTime? createdAt,
+    String? friendshipStatus,
   }) {
     return UserProfile(
       uid: uid,
       nickname: nickname ?? this.nickname,
       avatarUrl: clearAvatar ? null : (avatarUrl ?? this.avatarUrl),
       role: role ?? this.role,
+      createdAt: createdAt ?? this.createdAt,
+      friendshipStatus: friendshipStatus ?? this.friendshipStatus,
     );
   }
 }
@@ -75,6 +91,10 @@ class Conversation {
     required this.lastMessageAt,
     this.unreadCount = 0,
     this.avatarUrl,
+    this.peerUid,
+    this.myRole = 'member',
+    this.lastSeq = 0,
+    this.readSeq = 0,
   });
 
   final String id;
@@ -85,6 +105,10 @@ class Conversation {
   final DateTime lastMessageAt;
   final int unreadCount;
   final String? avatarUrl;
+  final int? peerUid;
+  final String myRole;
+  final int lastSeq;
+  final int readSeq;
 
   Conversation copyWith({
     String? title,
@@ -93,6 +117,10 @@ class Conversation {
     DateTime? lastMessageAt,
     int? unreadCount,
     String? avatarUrl,
+    int? peerUid,
+    String? myRole,
+    int? lastSeq,
+    int? readSeq,
   }) {
     return Conversation(
       id: id,
@@ -103,8 +131,39 @@ class Conversation {
       lastMessageAt: lastMessageAt ?? this.lastMessageAt,
       unreadCount: unreadCount ?? this.unreadCount,
       avatarUrl: avatarUrl ?? this.avatarUrl,
+      peerUid: peerUid ?? this.peerUid,
+      myRole: myRole ?? this.myRole,
+      lastSeq: lastSeq ?? this.lastSeq,
+      readSeq: readSeq ?? this.readSeq,
     );
   }
+}
+
+class MessageAttachment {
+  const MessageAttachment({
+    required this.id,
+    required this.kind,
+    this.name,
+    this.mime,
+    this.size,
+    this.duration,
+  });
+
+  final String id;
+  final String kind;
+  final String? name;
+  final String? mime;
+  final int? size;
+  final double? duration;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'kind': kind,
+        if (name != null) 'name': name,
+        if (mime != null) 'mime': mime,
+        if (size != null) 'size': size,
+        if (duration != null) 'duration': duration,
+      };
 }
 
 class ChatMessage {
@@ -118,6 +177,8 @@ class ChatMessage {
     required this.createdAt,
     required this.isMine,
     this.senderAvatarUrl,
+    this.replyToId,
+    this.attachments = const <MessageAttachment>[],
     this.recalled = false,
     this.recalledBy,
     this.recalledAt,
@@ -132,6 +193,8 @@ class ChatMessage {
   final DateTime createdAt;
   final bool isMine;
   final String? senderAvatarUrl;
+  final String? replyToId;
+  final List<MessageAttachment> attachments;
   final bool recalled;
   final String? recalledBy;
   final DateTime? recalledAt;
@@ -139,6 +202,8 @@ class ChatMessage {
   ChatMessage copyWith({
     String? content,
     String? senderAvatarUrl,
+    String? replyToId,
+    List<MessageAttachment>? attachments,
     bool? recalled,
     String? recalledBy,
     DateTime? recalledAt,
@@ -153,9 +218,57 @@ class ChatMessage {
       createdAt: createdAt,
       isMine: isMine,
       senderAvatarUrl: senderAvatarUrl ?? this.senderAvatarUrl,
+      replyToId: replyToId ?? this.replyToId,
+      attachments: attachments ?? this.attachments,
       recalled: recalled ?? this.recalled,
       recalledBy: recalledBy ?? this.recalledBy,
       recalledAt: recalledAt ?? this.recalledAt,
     );
   }
+}
+
+class FriendRequestItem {
+  const FriendRequestItem({
+    required this.id,
+    required this.requesterUid,
+    required this.targetUid,
+    required this.nickname,
+    this.avatarUrl,
+    this.note,
+    required this.status,
+  });
+
+  final String id;
+  final int requesterUid;
+  final int targetUid;
+  final String nickname;
+  final String? avatarUrl;
+  final String? note;
+  final String status;
+}
+
+class FriendsOverview {
+  const FriendsOverview({
+    this.friends = const <UserProfile>[],
+    this.incomingRequests = const <FriendRequestItem>[],
+  });
+
+  final List<UserProfile> friends;
+  final List<FriendRequestItem> incomingRequests;
+}
+
+class RoomMember {
+  const RoomMember({
+    required this.uid,
+    required this.nickname,
+    this.avatarUrl,
+    required this.role,
+    required this.userRole,
+  });
+
+  final int uid;
+  final String nickname;
+  final String? avatarUrl;
+  final String role;
+  final String userRole;
 }

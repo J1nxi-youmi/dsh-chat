@@ -26,14 +26,19 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _uidController = TextEditingController();
+  final TextEditingController _nicknameController = TextEditingController();
+  final TextEditingController _inviteController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
 
+  bool _isRegisterMode = false;
   bool _obscurePassword = true;
   bool _submitting = false;
   String? _errorText;
   StoredHostAuth? _cachedAuth;
 
   ServerInfo get _server => widget.backend.serverInfo;
+  bool get _canRegister =>
+      _server.registerMode == 'invite' || _server.registerMode == 'open';
 
   @override
   void initState() {
@@ -66,16 +71,62 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void dispose() {
     _uidController.dispose();
+    _nicknameController.dispose();
+    _inviteController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
 
-  Future<void> _submitLogin() async {
-    final uid = _uidController.text.trim();
+  Future<void> _submit() async {
     final password = _passwordController.text;
 
-    if (uid.isEmpty || password.isEmpty) {
-      setState(() => _errorText = '请输入 UID 和密码');
+    if (!_isRegisterMode) {
+      final uid = _uidController.text.trim();
+      if (uid.isEmpty || password.isEmpty) {
+        setState(() => _errorText = '请输入 UID 和密码');
+        return;
+      }
+
+      setState(() {
+        _submitting = true;
+        _errorText = null;
+      });
+
+      try {
+        final session = await widget.backend.login(uid: uid, password: password);
+        await widget.storage.saveAuth(
+          host: _server.host,
+          uid: session.uid,
+          token: session.token,
+        );
+        if (!mounted) return;
+        widget.onLoginSuccess(session);
+      } catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _errorText = e.toString().replaceFirst('Exception: ', '');
+        });
+      } finally {
+        if (mounted) {
+          setState(() => _submitting = false);
+        }
+      }
+      return;
+    }
+
+    // 注册流程
+    final nickname = _nicknameController.text.trim();
+    final inviteCode = _inviteController.text.trim();
+    if (nickname.isEmpty) {
+      setState(() => _errorText = '请输入昵称');
+      return;
+    }
+    if (password.length < 6) {
+      setState(() => _errorText = '密码长度至少为 6 位');
+      return;
+    }
+    if (_server.registerMode == 'invite' && inviteCode.isEmpty) {
+      setState(() => _errorText = '当前服务器需要填写邀请码');
       return;
     }
 
@@ -85,7 +136,11 @@ class _LoginScreenState extends State<LoginScreen> {
     });
 
     try {
-      final session = await widget.backend.login(uid: uid, password: password);
+      final session = await widget.backend.register(
+        nickname: nickname,
+        password: password,
+        inviteCode: inviteCode.isEmpty ? null : inviteCode,
+      );
       await widget.storage.saveAuth(
         host: _server.host,
         uid: session.uid,
@@ -163,26 +218,22 @@ class _LoginScreenState extends State<LoginScreen> {
                                 CircleAvatar(
                                   backgroundColor: colors.primaryContainer,
                                   foregroundColor: colors.onPrimaryContainer,
-                                  child: const Icon(Icons.cloud_done_outlined),
+                                  child: const Icon(Icons.dns_outlined),
                                 ),
                                 const SizedBox(width: 12),
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         _server.name,
                                         style: theme.textTheme.titleMedium
-                                            ?.copyWith(
-                                          fontWeight: FontWeight.w700,
-                                        ),
+                                            ?.copyWith(fontWeight: FontWeight.w700),
                                       ),
                                       const SizedBox(height: 2),
                                       Text(
-                                        '${_server.host} · 协议 v${_server.protocolVersion}',
-                                        style:
-                                            theme.textTheme.bodySmall?.copyWith(
+                                        '协议 ${_server.protocolVersion}',
+                                        style: theme.textTheme.bodySmall?.copyWith(
                                           color: colors.onSurfaceVariant,
                                         ),
                                       ),
@@ -193,29 +244,86 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                           ),
                         ),
-                        const SizedBox(height: 24),
-                        TextField(
-                          controller: _uidController,
-                          enabled: !_submitting,
-                          textInputAction: TextInputAction.next,
-                          decoration: const InputDecoration(
-                            labelText: 'UID',
-                            hintText: '输入你的账号 UID',
-                            prefixIcon: Icon(Icons.person_outline_rounded),
-                            border: OutlineInputBorder(),
+                        const SizedBox(height: 18),
+                        if (_canRegister) ...[
+                          SegmentedButton<bool>(
+                            segments: <ButtonSegment<bool>>[
+                              const ButtonSegment<bool>(
+                                value: false,
+                                label: Text('登录'),
+                                icon: Icon(Icons.login),
+                              ),
+                              ButtonSegment<bool>(
+                                value: true,
+                                label: Text(_server.registerMode == 'invite'
+                                    ? '邀请码注册'
+                                    : '注册'),
+                                icon: const Icon(Icons.person_add_outlined),
+                              ),
+                            ],
+                            selected: <bool>{_isRegisterMode},
+                            onSelectionChanged: _submitting
+                                ? null
+                                : (set) {
+                                    setState(() {
+                                      _isRegisterMode = set.first;
+                                      _errorText = null;
+                                    });
+                                  },
                           ),
-                        ),
-                        const SizedBox(height: 16),
+                          const SizedBox(height: 18),
+                        ],
+                        if (!_isRegisterMode) ...[
+                          TextField(
+                            controller: _uidController,
+                            enabled: !_submitting,
+                            keyboardType: TextInputType.number,
+                            textInputAction: TextInputAction.next,
+                            decoration: const InputDecoration(
+                              labelText: '账号（UID）',
+                              hintText: '例如：10001',
+                              prefixIcon: Icon(Icons.badge_outlined),
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ] else ...[
+                          TextField(
+                            controller: _nicknameController,
+                            enabled: !_submitting,
+                            textInputAction: TextInputAction.next,
+                            decoration: const InputDecoration(
+                              labelText: '昵称',
+                              hintText: '请输入显示昵称',
+                              prefixIcon: Icon(Icons.person_outline),
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          if (_server.registerMode == 'invite') ...[
+                            const SizedBox(height: 14),
+                            TextField(
+                              controller: _inviteController,
+                              enabled: !_submitting,
+                              textInputAction: TextInputAction.next,
+                              decoration: const InputDecoration(
+                                labelText: '邀请码',
+                                hintText: '管理员签发的邀请码',
+                                prefixIcon: Icon(Icons.vpn_key_outlined),
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                          ],
+                        ],
+                        const SizedBox(height: 14),
                         TextField(
                           controller: _passwordController,
                           enabled: !_submitting,
                           obscureText: _obscurePassword,
                           textInputAction: TextInputAction.done,
-                          onSubmitted: (_) => _submitLogin(),
+                          onSubmitted: (_) => _submit(),
                           decoration: InputDecoration(
                             labelText: '密码',
-                            hintText: '输入登录密码',
-                            prefixIcon: const Icon(Icons.lock_outline_rounded),
+                            hintText: _isRegisterMode ? '至少 6 位密码' : '请输入密码',
+                            prefixIcon: const Icon(Icons.lock_outline),
                             border: const OutlineInputBorder(),
                             suffixIcon: IconButton(
                               onPressed: () {
@@ -228,66 +336,53 @@ class _LoginScreenState extends State<LoginScreen> {
                                     ? Icons.visibility_outlined
                                     : Icons.visibility_off_outlined,
                               ),
-                              tooltip: _obscurePassword ? '显示密码' : '隐藏密码',
                             ),
                           ),
                         ),
-                        const SizedBox(height: 12),
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.info_outline_rounded,
-                              size: 16,
-                              color: colors.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                '账号仅在该服务器本地有效，凭证已按服务器域名隔离存储',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: colors.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 20),
-                        FilledButton(
-                          onPressed: _submitting ? null : _submitLogin,
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size.fromHeight(48),
-                          ),
-                          child: _submitting
-                              ? SizedBox(
-                                  width: 20,
-                                  height: 20,
+                        const SizedBox(height: 18),
+                        FilledButton.icon(
+                          onPressed: _submitting ? null : _submit,
+                          icon: _submitting
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
                                   child: CircularProgressIndicator(
                                     strokeWidth: 2,
-                                    color: colors.onPrimary,
                                   ),
                                 )
-                              : const Text('登录'),
+                              : Icon(_isRegisterMode
+                                  ? Icons.person_add
+                                  : Icons.login),
+                          label: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            child: Text(
+                              _submitting
+                                  ? (_isRegisterMode ? '正在注册...' : '正在登录...')
+                                  : (_isRegisterMode ? '注册并登录' : '登录'),
+                            ),
+                          ),
                         ),
-                        if (_cachedAuth != null) ...[
-                          const SizedBox(height: 12),
+                        if (!_isRegisterMode && _cachedAuth != null) ...[
+                          const SizedBox(height: 10),
                           OutlinedButton.icon(
                             onPressed:
                                 _submitting ? null : _restoreCachedSession,
-                            icon: const Icon(Icons.key_outlined),
-                            label: Text('使用本机缓存凭证继续（UID: ${_cachedAuth!.uid}）'),
-                            style: OutlinedButton.styleFrom(
-                              minimumSize: const Size.fromHeight(44),
-                            ),
+                            icon: const Icon(Icons.history),
+                            label: Text('使用已保存凭证登录（UID: ${_cachedAuth!.uid}）'),
                           ),
                         ],
                         if (_errorText != null) ...[
-                          const SizedBox(height: 16),
-                          Text(
-                            _errorText!,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.error,
+                          const SizedBox(height: 14),
+                          Card(
+                            elevation: 0,
+                            color: colors.errorContainer,
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Text(
+                                _errorText!,
+                                style: TextStyle(color: colors.onErrorContainer),
+                              ),
                             ),
-                            textAlign: TextAlign.center,
                           ),
                         ],
                       ],
@@ -296,12 +391,11 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
             ),
-            const Divider(height: 1),
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              padding: const EdgeInsets.only(bottom: 16),
               child: TextButton.icon(
                 onPressed: _submitting ? null : widget.onSwitchServer,
-                icon: const Icon(Icons.swap_horiz_rounded),
+                icon: const Icon(Icons.swap_horiz),
                 label: const Text('切换服务器'),
               ),
             ),

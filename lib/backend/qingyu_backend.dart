@@ -1,6 +1,6 @@
 import '../models/models.dart';
 
-/// 青屿 IM 统一后端接口。
+/// 青屿 IM v2.3 统一后端接口。
 abstract class QingyuBackend {
   ServerInfo get serverInfo;
 
@@ -8,15 +8,24 @@ abstract class QingyuBackend {
 
   UserProfile? get currentProfile;
 
-  /// 当收到新消息、撤回事件、资料更新或会话列表变化时触发通知。
+  /// 当收到新消息、撤回事件、已读同步、资料更新或会话列表变化时触发通知。
   Stream<void> get updates;
 
   /// 将服务端返回的头像等相对/绝对 URL 解析为可访问的同源 URL。
   String? resolveMediaUrl(String? rawUrl);
 
+  /// 构造带鉴权 token 的富媒体访问 URL（用于图片预览与附件下载）。
+  String resolveProtectedMediaUrl(String mediaId);
+
   Future<AuthSession> login({
     required String uid,
     required String password,
+  });
+
+  Future<AuthSession> register({
+    required String nickname,
+    required String password,
+    String? inviteCode,
   });
 
   Future<void> restoreSession(AuthSession session);
@@ -40,11 +49,17 @@ abstract class QingyuBackend {
 
   Future<List<Conversation>> fetchConversations();
 
-  Future<List<ChatMessage>> fetchMessages(String conversationId);
+  Future<List<ChatMessage>> fetchMessages(
+    String conversationId, {
+    int sinceSeq = 0,
+    int limit = 100,
+  });
 
   Future<ChatMessage> sendMessage({
     required String conversationId,
     required String content,
+    String? replyToId,
+    List<MessageAttachment> attachments = const <MessageAttachment>[],
   });
 
   /// 撤回指定 seq 的消息，保留占位记录且不破坏 seq 连续性。
@@ -52,6 +67,55 @@ abstract class QingyuBackend {
     required String conversationId,
     required int seq,
   });
+
+  /// 推进已读游标并触发多端已读同步。
+  Future<void> markRoomRead({
+    required String conversationId,
+    required int readSeq,
+  });
+
+  /// 上传富媒体附件（图片/语音/文件）。
+  Future<MessageAttachment> uploadMedia({
+    required List<int> bytes,
+    required String filename,
+    required String kind,
+    String contentType = 'application/octet-stream',
+    double duration = 0,
+  });
+
+  /// 语音转文字（调用服务端 POST /api/transcribe）。
+  Future<String> transcribeMedia(String mediaId);
+
+  /// 按 UID 精确搜索用户。
+  Future<UserProfile?> searchUser(int uid);
+
+  /// 获取好友与待处理好友申请。
+  Future<FriendsOverview> fetchFriends();
+
+  /// 发送好友申请（若对方已申请则自动互加并返回 roomId）。
+  Future<String?> sendFriendRequest(int targetUid, {String? note});
+
+  Future<String?> acceptFriendRequest(String requestId);
+
+  Future<void> rejectFriendRequest(String requestId);
+
+  /// 创建或获取私聊房间。
+  Future<String> createDm(int targetUid);
+
+  /// 创建群聊房间。
+  Future<String> createGroup({
+    required String title,
+    List<int> memberUids = const <int>[],
+  });
+
+  /// 获取会话/群聊成员列表。
+  Future<List<RoomMember>> fetchRoomMembers(String roomId);
+
+  /// 向已有群聊添加成员。
+  Future<List<RoomMember>> addGroupMembers(String roomId, List<int> memberUids);
+
+  /// 群主移出成员或普通成员退群。
+  Future<void> removeGroupMember(String roomId, int targetUid);
 
   void dispose();
 }

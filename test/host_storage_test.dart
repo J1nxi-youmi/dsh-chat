@@ -3,6 +3,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('不同 host 的 token 与 uid 严格分 key 隔离存储', () async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     final storage = HostAuthStorage();

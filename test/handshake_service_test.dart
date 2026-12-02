@@ -56,6 +56,7 @@ void main() {
             'api': 'https://chat.example.com/api',
           }),
           200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
         );
       });
 

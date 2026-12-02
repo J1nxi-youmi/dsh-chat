@@ -69,7 +69,7 @@ class HttpQingyuBackend implements QingyuBackend {
       throw Exception('登录失败（HTTP ${resp.statusCode}）');
     }
 
-    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final data = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
     final token = (data['token'] ?? '').toString();
     final resolvedUid = (data['uid'] ?? uid).toString();
     final displayName =
@@ -111,7 +111,7 @@ class HttpQingyuBackend implements QingyuBackend {
       throw Exception('拉取会话列表失败（HTTP ${resp.statusCode}）');
     }
 
-    final decoded = jsonDecode(resp.body);
+    final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
     final rawList = decoded is List
         ? decoded
         : (decoded is Map<String, dynamic> && decoded['items'] is List
@@ -152,7 +152,7 @@ class HttpQingyuBackend implements QingyuBackend {
       throw Exception('拉取消息失败（HTTP ${resp.statusCode}）');
     }
 
-    final decoded = jsonDecode(resp.body);
+    final decoded = jsonDecode(utf8.decode(resp.bodyBytes));
     final rawList = decoded is List
         ? decoded
         : (decoded is Map<String, dynamic> && decoded['items'] is List
@@ -199,7 +199,7 @@ class HttpQingyuBackend implements QingyuBackend {
       throw Exception('发送消息失败（HTTP ${resp.statusCode}）');
     }
 
-    final data = jsonDecode(resp.body) as Map<String, dynamic>;
+    final data = jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
     final myUid = _session?.uid ?? '';
     final msg = ChatMessage(
       id: (data['id'] ?? '${conversationId}_${data['seq']}').toString(),

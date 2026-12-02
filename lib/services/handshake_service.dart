@@ -170,7 +170,7 @@ class HandshakeService {
 
     final dynamic decoded;
     try {
-      decoded = jsonDecode(response.body);
+      decoded = jsonDecode(utf8.decode(response.bodyBytes));
     } catch (_) {
       throw const HandshakeException(
         kind: HandshakeErrorKind.notQingyuServer,

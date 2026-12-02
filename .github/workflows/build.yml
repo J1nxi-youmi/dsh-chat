@@ -63,7 +63,9 @@ jobs:
         run: dart run flutter_launcher_icons
 
       - name: Analyze
-        run: flutter analyze > analyze.log 2>&1
+        run: |
+          set -o pipefail
+          flutter analyze 2>&1 | tee analyze.log
 
       - name: Test
         run: flutter test
@@ -82,7 +84,8 @@ jobs:
           git config user.name "DeepSeek"
           git config user.email "deepseek@users.noreply.github.com"
           git checkout -B ci-logs
-          git add -f analyze.log build.log 2>/dev/null || true
+          [ -f analyze.log ] && git add -f analyze.log || true
+          [ -f build.log ] && git add -f build.log || true
           git commit -m "logs ${{ github.run_id }} ${{ github.sha }}" || true
           git push -f origin ci-logs || true
 

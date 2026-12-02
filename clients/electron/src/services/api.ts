@@ -1,5 +1,6 @@
 import {
   CLIENT_PROTO,
+  type BotAccountItem,
   type DeviceItem,
   type FriendsOverview,
   type HandshakeInfo,
@@ -306,6 +307,52 @@ export class QingyuApiClient {
 
   async deleteInvite(code: string): Promise<{ ok: true }> {
     return this.request('DELETE', `/api/admin/invites/${encodeURIComponent(code)}`);
+  }
+
+  // ---- 管理员 Bot 账号管理 ----
+
+  async listBots(): Promise<{ items: BotAccountItem[] }> {
+    return this.request('GET', '/api/admin/bots');
+  }
+
+  async createBot(
+    nickname: string,
+    password?: string,
+  ): Promise<{
+    ok: true;
+    bot: BotAccountItem;
+    password: string;
+    device_id: string;
+    token: string;
+  }> {
+    return this.request('POST', '/api/admin/bots', {
+      body: { nickname, password: password || undefined },
+    });
+  }
+
+  async updateBotNickname(uid: number, nickname: string): Promise<{ ok: true; bot: BotAccountItem }> {
+    return this.request('PATCH', `/api/admin/bots/${uid}`, {
+      body: { nickname },
+    });
+  }
+
+  async uploadBotAvatar(uid: number, file: File): Promise<{ ok: true; bot: BotAccountItem }> {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    return this.request('POST', `/api/admin/bots/${uid}/avatar`, { rawBody: form });
+  }
+
+  async issueBotToken(
+    uid: number,
+    deviceName?: string,
+  ): Promise<{ ok: true; uid: number; device_id: string; token: string }> {
+    return this.request('POST', `/api/admin/bots/${uid}/token`, {
+      body: { device_name: deviceName || undefined },
+    });
+  }
+
+  async deleteBot(uid: number): Promise<{ ok: true; uid: number }> {
+    return this.request('DELETE', `/api/admin/bots/${uid}`);
   }
 
   // ---- 搜索与好友 ----

@@ -55,6 +55,15 @@ export interface InviteItem {
   status: string;
 }
 
+export interface BotAccountItem {
+  uid: number;
+  role: string;
+  nickname: string;
+  avatar_url: string;
+  created_at: number;
+  device_count: number;
+}
+
 export interface SearchUserResult extends UserProfile {
   friendship_status?: string;
 }

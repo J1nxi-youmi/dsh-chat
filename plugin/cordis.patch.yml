@@ -27,3 +27,8 @@
         relayUrl: ''
         relayRoom: ''
         relayKey: ''
+        # 青屿 v2.3 Bot 接入（在青屿客户端「设置 → Bot」创建并复制 Token；Token 也可走环境变量 QINGYU_BOT_TOKEN）
+        qingyuServerUrl: ''
+        qingyuBotToken: ''
+        qingyuWhitelist: '10001'
+        qingyuGroupReplyMode: mention

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { StarlitBridge } from './bridge/bridge.js';
 import { createBridgeServer } from './bridge/server.js';
+import { QingyuBotAdapter } from './qingyu-bot.js';
 
 /** Cordis 插件名。 */
 export const name = 'chat';
@@ -31,6 +32,10 @@ export const Config = z.object({
   relayUrl: z.string().default('').description('中转地址（跨网用，可留空）'),
   relayRoom: z.string().default('').description('中转房间'),
   relayKey: z.string().default('').description('中转密钥'),
+  qingyuServerUrl: z.string().default('').description('青屿 v2.3 服务器地址（如 https://qy.example.com）；填写后将作为 Bot 自动接入'),
+  qingyuBotToken: z.string().default('').description('青屿 Bot 接入 Token（留空则自动读取环境变量 QINGYU_BOT_TOKEN）'),
+  qingyuWhitelist: z.string().default('10001').description('青屿白名单 UID（逗号分隔，用于按群/私聊隔离上下文与工具权限）'),
+  qingyuGroupReplyMode: z.union([z.const('mention'), z.const('all')]).default('mention').description('青屿群聊回复策略：mention（提及昵称或 @UID 时回复）/ all（回复所有群消息）'),
 });
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -146,7 +151,29 @@ export async function apply(ctx, config = {}) {
     logger?.info?.(`已连中转：${relayUrl}（房间 ${relayRoom}）`);
   }
 
+  /** @type {QingyuBotAdapter | null} */
+  let qingyuBot = null;
+  const qingyuServerUrl = String(config?.qingyuServerUrl ?? process.env.QINGYU_SERVER_URL ?? '').trim();
+  const qingyuBotToken = String(config?.qingyuBotToken ?? process.env.QINGYU_BOT_TOKEN ?? '').trim();
+  if (qingyuServerUrl && qingyuBotToken) {
+    qingyuBot = new QingyuBotAdapter({
+      serverUrl: qingyuServerUrl,
+      botToken: qingyuBotToken,
+      bridgeBaseUrl: baseUrl,
+      bridgeApiKey: apiKey,
+      whitelist: config?.qingyuWhitelist ?? '10001',
+      groupReplyMode: config?.qingyuGroupReplyMode === 'all' ? 'all' : 'mention',
+      logger,
+    });
+    qingyuBot.start();
+  }
+
   ctx.effect(() => () => {
+    try {
+      qingyuBot?.stop();
+    } catch {
+      /* ignore */
+    }
     for (const child of [relayHost, chat]) {
       try {
         child?.kill();

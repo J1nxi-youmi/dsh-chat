@@ -50,6 +50,12 @@
 | `POST /api/admin/invites` | 生成邀请码 | `{ "expires_in_hours?": 72 }` | `201`: `{ "ok": true, "code", "created_by", "used_by", "expires_at", "created_at" }` |
 | `GET /api/admin/invites` | 查看所有邀请码 | 无 | `200`: `{ "items": [{ "code", "created_by", "used_by", "expires_at", "created_at", "status" }] }` |
 | `DELETE /api/admin/invites/:code` | 作废未使用的邀请码 | 路径 `:code` | `200`: `{ "ok": true }` |
+| `GET /api/admin/bots` | 列出所有 Bot 账号 | 无 | `200`: `{ "items": [{ "uid", "role", "nickname", "avatar_url", "created_at", "device_count" }] }` |
+| `POST /api/admin/bots` | 创建新 Bot（自动分配 `90001+` 并签发首个 Token） | `{ "nickname", "password?" }` | `201`: `{ "ok": true, "bot", "password", "device_id", "token" }` |
+| `PATCH /api/admin/bots/:uid` | 修改 Bot 昵称 | `{ "nickname" }` | `200`: `{ "ok": true, "bot" }` |
+| `POST /api/admin/bots/:uid/avatar` | 上传/更换 Bot 头像（≤ 2MB，jpg/png/webp） | 图片二进制或 multipart | `200`: `{ "ok": true, "bot" }` |
+| `POST /api/admin/bots/:uid/token` | 为指定 Bot 补签接入 Token | `{ "device_name?" }` | `201`: `{ "ok": true, "uid", "device_id", "token" }` |
+| `DELETE /api/admin/bots/:uid` | 删除 Bot 账号及其设备 Token | 路径 `:uid` | `200`: `{ "ok": true, "uid" }` |
 
 ---
 

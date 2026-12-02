@@ -19,6 +19,7 @@ import { ApiError, QingyuApiClient } from '../services/api';
 import { checkAppUpdate } from '../services/updater';
 import type {
   AppPreferences,
+  BotAccountItem,
   DeviceItem,
   InviteItem,
   ServerProfile,
@@ -43,7 +44,7 @@ interface SettingsModalProps {
   onNotify: (text: string) => void;
 }
 
-type SettingsTab = 'profile' | 'security' | 'devices' | 'invites' | 'appearance' | 'about';
+type SettingsTab = 'profile' | 'security' | 'devices' | 'invites' | 'bots' | 'appearance' | 'about';
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   api,
@@ -79,6 +80,21 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [invites, setInvites] = useState<InviteItem[]>([]);
   const [inviteHours, setInviteHours] = useState(72);
 
+  // Bot 账号管理（管理员 10001）
+  const [bots, setBots] = useState<BotAccountItem[]>([]);
+  const [newBotName, setNewBotName] = useState('');
+  const [creatingBot, setCreatingBot] = useState(false);
+  const [editingBotUid, setEditingBotUid] = useState<number | null>(null);
+  const [editingBotName, setEditingBotName] = useState('');
+  const [latestBotSecret, setLatestBotSecret] = useState<{
+    uid: number;
+    nickname: string;
+    token: string;
+    password?: string;
+  } | null>(null);
+  const botAvatarInputRef = useRef<HTMLInputElement>(null);
+  const [avatarTargetBotUid, setAvatarTargetBotUid] = useState<number | null>(null);
+
   // 关于与更新
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
@@ -102,6 +118,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       void loadDevices();
     } else if (tab === 'invites' && isAdmin) {
       void loadInvites();
+    } else if (tab === 'bots' && isAdmin) {
+      void loadBots();
     } else if (tab === 'about' && !updateInfo && !checkingUpdate) {
       void handleCheckUpdate();
     }
@@ -122,6 +140,96 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setInvites(res.items ?? []);
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : '加载邀请码失败');
+    }
+  };
+
+  const loadBots = async () => {
+    try {
+      const res = await api.listBots();
+      setBots(res.items ?? []);
+    } catch (err) {
+      onNotify(err instanceof ApiError ? err.message : '加载 Bot 列表失败');
+    }
+  };
+
+  const handleCreateBot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newBotName.trim() || creatingBot) return;
+    setCreatingBot(true);
+    try {
+      const res = await api.createBot(newBotName.trim());
+      setNewBotName('');
+      setLatestBotSecret({
+        uid: res.bot.uid,
+        nickname: res.bot.nickname,
+        token: res.token,
+        password: res.password,
+      });
+      await navigator.clipboard?.writeText(res.token).catch(() => undefined);
+      onNotify(`已创建 Bot #${res.bot.uid}，Token 已复制`);
+      await loadBots();
+    } catch (err) {
+      onNotify(err instanceof ApiError ? err.message : '创建 Bot 失败');
+    } finally {
+      setCreatingBot(false);
+    }
+  };
+
+  const handleSaveBotName = async (uid: number) => {
+    if (!editingBotName.trim()) return;
+    try {
+      await api.updateBotNickname(uid, editingBotName.trim());
+      setEditingBotUid(null);
+      onNotify('Bot 昵称已更新');
+      await loadBots();
+    } catch (err) {
+      onNotify(err instanceof ApiError ? err.message : '更新 Bot 昵称失败');
+    }
+  };
+
+  const handleBotAvatarSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    const targetUid = avatarTargetBotUid;
+    setAvatarTargetBotUid(null);
+    if (!file || !targetUid) return;
+    if (file.size > 2 * 1024 * 1024) {
+      onNotify('头像大小不能超过 2MB');
+      return;
+    }
+    try {
+      await api.uploadBotAvatar(targetUid, file);
+      onNotify('Bot 头像已更新');
+      await loadBots();
+    } catch (err) {
+      onNotify(err instanceof ApiError ? err.message : '上传 Bot 头像失败');
+    }
+  };
+
+  const handleIssueBotToken = async (bot: BotAccountItem) => {
+    try {
+      const res = await api.issueBotToken(bot.uid, `bot-${bot.uid}`);
+      setLatestBotSecret({
+        uid: bot.uid,
+        nickname: bot.nickname,
+        token: res.token,
+      });
+      await navigator.clipboard?.writeText(res.token).catch(() => undefined);
+      onNotify(`已为 Bot #${bot.uid} 签发新 Token 并复制`);
+      await loadBots();
+    } catch (err) {
+      onNotify(err instanceof ApiError ? err.message : '签发 Token 失败');
+    }
+  };
+
+  const handleDeleteBot = async (uid: number) => {
+    try {
+      await api.deleteBot(uid);
+      if (latestBotSecret?.uid === uid) setLatestBotSecret(null);
+      onNotify(`已删除 Bot #${uid}`);
+      await loadBots();
+    } catch (err) {
+      onNotify(err instanceof ApiError ? err.message : '删除 Bot 失败');
     }
   };
 
@@ -296,13 +404,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               设备
             </button>
             {isAdmin && (
-              <button
-                type="button"
-                className={`tab-btn ${tab === 'invites' ? 'active' : ''}`}
-                onClick={() => setTab('invites')}
-              >
-                邀请码
-              </button>
+              <>
+                <button
+                  type="button"
+                  className={`tab-btn ${tab === 'invites' ? 'active' : ''}`}
+                  onClick={() => setTab('invites')}
+                >
+                  邀请码
+                </button>
+                <button
+                  type="button"
+                  className={`tab-btn ${tab === 'bots' ? 'active' : ''}`}
+                  onClick={() => setTab('bots')}
+                >
+                  Bot
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -523,6 +640,160 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                         </button>
                       )}
                     </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {tab === 'bots' && isAdmin && (
+            <div>
+              <input
+                ref={botAvatarInputRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                style={{ display: 'none' }}
+                onChange={(e) => void handleBotAvatarSelected(e)}
+              />
+
+              <form
+                onSubmit={handleCreateBot}
+                style={{ display: 'flex', gap: 8, marginBottom: 14 }}
+              >
+                <input
+                  className="input"
+                  placeholder="输入新 Bot 昵称（如 DSH、小青）"
+                  maxLength={32}
+                  value={newBotName}
+                  onChange={(e) => setNewBotName(e.target.value)}
+                />
+                <button type="submit" className="btn-secondary" disabled={creatingBot}>
+                  <Plus size={14} /> 创建 Bot
+                </button>
+              </form>
+
+              {latestBotSecret && (
+                <div className="alert-info" style={{ marginTop: 0, marginBottom: 14 }}>
+                  <div style={{ fontWeight: 700, marginBottom: 4 }}>
+                    Bot #{latestBotSecret.uid}（{latestBotSecret.nickname}）接入凭证（仅显示一次）：
+                  </div>
+                  <div className="mono" style={{ fontSize: 12, wordBreak: 'break-all' }}>
+                    TOKEN: {latestBotSecret.token}
+                  </div>
+                  {latestBotSecret.password && (
+                    <div className="mono" style={{ fontSize: 12, marginTop: 2 }}>
+                      登录密码: {latestBotSecret.password}
+                    </div>
+                  )}
+                  <div style={{ marginTop: 8 }}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ height: 28, fontSize: 12 }}
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(latestBotSecret.token);
+                        onNotify('已复制 Bot Token');
+                      }}
+                    >
+                      <Copy size={12} /> 复制 Token
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {bots.length === 0 ? (
+                <div className="field-hint">
+                  暂无 Bot 账号，输入昵称点击「创建 Bot」即可在 90001+ 号段生成并获取接入 Token。
+                </div>
+              ) : (
+                bots.map((bot) => (
+                  <div
+                    key={bot.uid}
+                    className="list-card"
+                    style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <Avatar
+                          name={bot.nickname}
+                          src={api.resolveUrl(bot.avatar_url)}
+                          size={40}
+                        />
+                        <div>
+                          <div style={{ fontWeight: 600 }}>{bot.nickname}</div>
+                          <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                            UID: {bot.uid} · 已签发 Token: {bot.device_count}
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ height: 30, padding: '0 8px', fontSize: 12 }}
+                          onClick={() => {
+                            setEditingBotUid(editingBotUid === bot.uid ? null : bot.uid);
+                            setEditingBotName(bot.nickname);
+                          }}
+                        >
+                          改名
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ height: 30, padding: '0 8px', fontSize: 12 }}
+                          onClick={() => {
+                            setAvatarTargetBotUid(bot.uid);
+                            botAvatarInputRef.current?.click();
+                          }}
+                        >
+                          <Upload size={12} /> 换头像
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ height: 30, padding: '0 8px', fontSize: 12 }}
+                          onClick={() => void handleIssueBotToken(bot)}
+                        >
+                          <KeyRound size={12} /> 签 Token
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-danger"
+                          style={{ height: 30, padding: '0 8px', fontSize: 12 }}
+                          onClick={() => void handleDeleteBot(bot.uid)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    </div>
+
+                    {editingBotUid === bot.uid && (
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <input
+                          className="input"
+                          style={{ height: 32 }}
+                          maxLength={32}
+                          value={editingBotName}
+                          onChange={(e) => setEditingBotName(e.target.value)}
+                        />
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ height: 32 }}
+                          onClick={() => void handleSaveBotName(bot.uid)}
+                        >
+                          保存
+                        </button>
+                      </div>
+                    )}
                   </div>
                 ))
               )}

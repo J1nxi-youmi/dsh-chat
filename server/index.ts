@@ -29,6 +29,14 @@ import {
 } from './src/friends.js';
 import { HandshakeHandler } from './src/handshake.js';
 import { HttpError, readJsonBody, sendJson } from './src/http-utils.js';
+import {
+  handleAdminCreateBot,
+  handleAdminDeleteBot,
+  handleAdminIssueBotToken,
+  handleAdminListBots,
+  handleAdminUpdateBot,
+  handleAdminUploadBotAvatar,
+} from './src/admin_bots.js';
 import { handleServeMedia, handleUploadMedia } from './src/media.js';
 import { handleTranscribeMedia } from './src/transcribe.js';
 import {
@@ -181,6 +189,45 @@ export function createQingyuServer({
       if (method === 'DELETE' && adminInviteMatch) {
         const code = decodeURIComponent(adminInviteMatch[1]);
         return sendJson(res, 200, await handleAdminDeleteInvite(db, auth, code));
+      }
+
+      // ---- 5.1 管理员 Bot 账号管理（仅 uid=10001 & role='admin'）----
+      if (method === 'GET' && pathname === '/api/admin/bots') {
+        return sendJson(res, 200, handleAdminListBots(db, auth));
+      }
+
+      if (method === 'POST' && pathname === '/api/admin/bots') {
+        const body = await readJsonBody(req);
+        return sendJson(res, 201, await handleAdminCreateBot(db, auth, body));
+      }
+
+      const adminBotMatch = pathname.match(/^\/api\/admin\/bots\/(\d+)$/);
+      if (adminBotMatch) {
+        const botUid = Number(adminBotMatch[1]);
+        if (method === 'PATCH') {
+          const body = await readJsonBody(req);
+          return sendJson(res, 200, await handleAdminUpdateBot(db, auth, botUid, body));
+        }
+        if (method === 'DELETE') {
+          return sendJson(res, 200, await handleAdminDeleteBot(db, auth, botUid));
+        }
+      }
+
+      const adminBotAvatarMatch = pathname.match(/^\/api\/admin\/bots\/(\d+)\/avatar$/);
+      if (method === 'POST' && adminBotAvatarMatch) {
+        const botUid = Number(adminBotAvatarMatch[1]);
+        return sendJson(
+          res,
+          200,
+          await handleAdminUploadBotAvatar(db, auth, botUid, req, avatarsDir),
+        );
+      }
+
+      const adminBotTokenMatch = pathname.match(/^\/api\/admin\/bots\/(\d+)\/token$/);
+      if (method === 'POST' && adminBotTokenMatch) {
+        const botUid = Number(adminBotTokenMatch[1]);
+        const body = await readJsonBody(req);
+        return sendJson(res, 201, await handleAdminIssueBotToken(db, auth, botUid, body));
       }
 
       // ---- 6. 用户搜索与好友 ----

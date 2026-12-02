@@ -1,0 +1,37 @@
+name: Build Qingyu Flutter Clients
+
+on:
+  workflow_dispatch:
+
+jobs:
+  android-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clients/flutter
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Bootstrap Android native directory
+        run: flutter create . --project-name qingyu_app --platforms android
+
+      - name: Install Flutter dependencies
+        run: flutter pub get
+
+      - name: Build Android Release APK
+        run: flutter build apk --release --dart-define=SERVER_URL=${{ secrets.QINGYU_DEFAULT_SERVER || '' }}
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: qingyu-android-apk
+          path: clients/flutter/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error

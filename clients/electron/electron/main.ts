@@ -9,6 +9,8 @@ import {
   shell,
   Tray,
 } from 'electron';
+import { spawn } from 'node:child_process';
+import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -310,5 +312,181 @@ ipcMain.handle(
     });
     n.show();
     return true;
+  },
+);
+
+let updateInProgress = false;
+
+function isAllowedUpdateUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return (
+      host === 'github.com' ||
+      host.endsWith('.githubusercontent.com') ||
+      host.endsWith('.github.com')
+    );
+  } catch {
+    return false;
+  }
+}
+
+function sendUpdateProgress(payload: {
+  phase: 'downloading' | 'verifying' | 'installing' | 'error';
+  percent: number;
+  receivedBytes?: number;
+  totalBytes?: number;
+  message: string;
+}): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('qingyu:update-progress', payload);
+  }
+}
+
+ipcMain.handle(
+  'qingyu:download-and-install-update',
+  async (
+    _event,
+    payload: { url: string; filename?: string; expectedSha256?: string },
+  ) => {
+    if (updateInProgress) {
+      return { ok: false, error: '已有更新任务正在进行中' };
+    }
+    if (!payload?.url || !isAllowedUpdateUrl(payload.url)) {
+      return { ok: false, error: '无效的更新包下载地址' };
+    }
+
+    updateInProgress = true;
+    const safeName = (payload.filename || 'dsh-chat-setup.exe').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const updateDir = path.join(app.getPath('temp'), 'qingyu-update');
+    fs.mkdirSync(updateDir, { recursive: true });
+    const targetPath = path.join(updateDir, safeName);
+    const tmpPath = `${targetPath}.${Date.now()}.part`;
+
+    try {
+      sendUpdateProgress({
+        phase: 'downloading',
+        percent: 0,
+        receivedBytes: 0,
+        totalBytes: 0,
+        message: '正在连接下载服务器...',
+      });
+
+      const res = await fetch(payload.url, { redirect: 'follow' });
+      if (!res.ok || !res.body) {
+        throw new Error(`下载失败 (HTTP ${res.status})`);
+      }
+
+      const totalBytes = Number(res.headers.get('content-length') || 0);
+      const reader = res.body.getReader();
+      const writeStream = fs.createWriteStream(tmpPath);
+      const hash = crypto.createHash('sha256');
+      let receivedBytes = 0;
+      let lastReportAt = 0;
+
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            const buf = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+            hash.update(buf);
+            if (!writeStream.write(buf)) {
+              await new Promise<void>((resolve) => writeStream.once('drain', resolve));
+            }
+            receivedBytes += buf.length;
+
+            const now = Date.now();
+            if (now - lastReportAt >= 120) {
+              lastReportAt = now;
+              const percent =
+                totalBytes > 0 ? Math.min(99, Math.round((receivedBytes / totalBytes) * 100)) : 0;
+              sendUpdateProgress({
+                phase: 'downloading',
+                percent,
+                receivedBytes,
+                totalBytes,
+                message:
+                  totalBytes > 0
+                    ? `正在下载安装包... ${percent}%`
+                    : `正在下载安装包... ${(receivedBytes / 1024 / 1024).toFixed(1)} MB`,
+              });
+            }
+          }
+        }
+      } finally {
+        await new Promise<void>((resolve, reject) => {
+          writeStream.on('error', reject);
+          writeStream.end(() => resolve());
+        });
+      }
+
+      sendUpdateProgress({
+        phase: 'verifying',
+        percent: 100,
+        receivedBytes,
+        totalBytes: totalBytes || receivedBytes,
+        message: '下载完成，正在校验 SHA256 完整性...',
+      });
+
+      const actualSha256 = hash.digest('hex').toLowerCase();
+      const expected = (payload.expectedSha256 || '').trim().toLowerCase();
+      if (expected && actualSha256 !== expected) {
+        try {
+          fs.unlinkSync(tmpPath);
+        } catch {
+          // ignore
+        }
+        throw new Error('安装包 SHA256 校验失败，已中止安装');
+      }
+
+      try {
+        if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+      } catch {
+        // ignore
+      }
+      fs.renameSync(tmpPath, targetPath);
+
+      sendUpdateProgress({
+        phase: 'installing',
+        percent: 100,
+        receivedBytes,
+        totalBytes: totalBytes || receivedBytes,
+        message: '校验通过，正在静默覆盖安装并自动重启...',
+      });
+
+      const child = spawn(
+        targetPath,
+        ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CLOSEAPPLICATIONS'],
+        {
+          detached: true,
+          stdio: 'ignore',
+        },
+      );
+      child.unref();
+
+      // 给渲染进程 300ms 展示提示后退出当前进程，释放文件锁供静默安装完成并拉起新版
+      setTimeout(() => {
+        isQuitting = true;
+        app.quit();
+      }, 300);
+
+      return { ok: true };
+    } catch (err) {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch {
+        // ignore
+      }
+      const message = err instanceof Error ? err.message : '自动更新失败';
+      sendUpdateProgress({
+        phase: 'error',
+        percent: 0,
+        message,
+      });
+      updateInProgress = false;
+      return { ok: false, error: message };
+    }
   },
 );

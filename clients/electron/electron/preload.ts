@@ -1,5 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
+export interface UpdateProgressEvent {
+  phase: 'downloading' | 'verifying' | 'installing' | 'error';
+  percent: number;
+  receivedBytes?: number;
+  totalBytes?: number;
+  message: string;
+}
+
 export interface QingyuDesktopAPI {
   storeGet: <T = unknown>(namespace: string, key: string) => Promise<T | null>;
   storeSet: (namespace: string, key: string, value: unknown) => Promise<boolean>;
@@ -20,6 +28,12 @@ export interface QingyuDesktopAPI {
   }) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }>;
   notify: (payload: { title: string; body: string; roomId?: string }) => Promise<boolean>;
   onNotificationClick: (handler: (data: { roomId: string }) => void) => () => void;
+  downloadAndInstallUpdate: (payload: {
+    url: string;
+    filename?: string;
+    expectedSha256?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateProgress: (handler: (data: UpdateProgressEvent) => void) => () => void;
 }
 
 const api: QingyuDesktopAPI = {
@@ -42,6 +56,19 @@ const api: QingyuDesktopAPI = {
     ipcRenderer.on('qingyu:notification-click', listener);
     return () => {
       ipcRenderer.removeListener('qingyu:notification-click', listener);
+    };
+  },
+  downloadAndInstallUpdate: (payload) =>
+    ipcRenderer.invoke('qingyu:download-and-install-update', payload),
+  onUpdateProgress: (handler) => {
+    const listener = (_event: Electron.IpcRendererEvent, data: UpdateProgressEvent) => {
+      if (data && typeof data.phase === 'string') {
+        handler(data);
+      }
+    };
+    ipcRenderer.on('qingyu:update-progress', listener);
+    return () => {
+      ipcRenderer.removeListener('qingyu:update-progress', listener);
     };
   },
 };

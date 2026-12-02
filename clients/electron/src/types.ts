@@ -186,6 +186,15 @@ export interface ReleaseAssetInfo {
   name: string;
   size: number;
   downloadUrl: string;
+  sha256?: string;
+}
+
+export interface UpdateProgressInfo {
+  phase: 'downloading' | 'verifying' | 'installing' | 'error';
+  percent: number;
+  receivedBytes?: number;
+  totalBytes?: number;
+  message: string;
 }
 
 export interface UpdateCheckResult {
@@ -221,6 +230,12 @@ declare global {
       }) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }>;
       notify: (payload: { title: string; body: string; roomId?: string }) => Promise<boolean>;
       onNotificationClick: (handler: (data: { roomId: string }) => void) => () => void;
+      downloadAndInstallUpdate: (payload: {
+        url: string;
+        filename?: string;
+        expectedSha256?: string;
+      }) => Promise<{ ok: boolean; error?: string }>;
+      onUpdateProgress: (handler: (data: UpdateProgressInfo) => void) => () => void;
     };
   }
 }

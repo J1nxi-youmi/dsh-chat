@@ -55,12 +55,20 @@ function extractReleaseNotes(body: string): string {
   return section.trim() || '暂无更新说明';
 }
 
-function toAssetInfo(asset?: GitHubReleaseAsset): ReleaseAssetInfo | null {
+function extractAssetSha256(body: string, filename: string): string | undefined {
+  const escaped = filename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`${escaped}[^\\n]*sha256=([a-f0-9]{64})`, 'i');
+  const match = body.match(regex);
+  return match ? match[1].toLowerCase() : undefined;
+}
+
+function toAssetInfo(body: string, asset?: GitHubReleaseAsset): ReleaseAssetInfo | null {
   if (!asset) return null;
   return {
     name: asset.name,
     size: asset.size,
     downloadUrl: asset.browser_download_url,
+    sha256: extractAssetSha256(body, asset.name),
   };
 }
 
@@ -83,12 +91,17 @@ export async function checkAppUpdate(currentVersion: string): Promise<UpdateChec
     throw new Error('未找到有效的客户端发布版本');
   }
 
+  const body = rel.body || '';
   const assets = rel.assets ?? [];
   const installerAsset = toAssetInfo(
+    body,
     assets.find((a) => a.name.toLowerCase().endsWith('-setup.exe')),
   );
   const portableAsset = toAssetInfo(
-    assets.find((a) => a.name.toLowerCase().includes('windows') && a.name.toLowerCase().endsWith('.zip')),
+    body,
+    assets.find(
+      (a) => a.name.toLowerCase().includes('windows') && a.name.toLowerCase().endsWith('.zip'),
+    ),
   );
 
   const latestVersion = extractLatestVersion(rel);

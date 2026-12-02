@@ -24,6 +24,7 @@ import type {
   ServerProfile,
   ThemeMode,
   UpdateCheckResult,
+  UpdateProgressInfo,
   UserProfile,
 } from '../types';
 import { Avatar } from './Avatar';
@@ -82,6 +83,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgressInfo | null>(null);
+
+  useEffect(() => {
+    if (!window.qingyuAPI?.onUpdateProgress) return;
+    return window.qingyuAPI.onUpdateProgress((progress) => {
+      setUpdateProgress(progress);
+      if (progress.phase === 'error') {
+        setInstallingUpdate(false);
+        setUpdateError(progress.message);
+      }
+    });
+  }, []);
 
   useEffect(() => {
     if (tab === 'devices') {
@@ -121,6 +135,30 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setUpdateError(err instanceof Error ? err.message : '检查更新失败，请检查网络');
     } finally {
       setCheckingUpdate(false);
+    }
+  };
+
+  const handleAutoInstallUpdate = async () => {
+    if (!updateInfo?.installerAsset || installingUpdate) return;
+    if (!window.qingyuAPI?.downloadAndInstallUpdate) {
+      openUrl(updateInfo.installerAsset.downloadUrl);
+      return;
+    }
+    setInstallingUpdate(true);
+    setUpdateError(null);
+    setUpdateProgress({
+      phase: 'downloading',
+      percent: 0,
+      message: '准备下载更新安装包...',
+    });
+    const res = await window.qingyuAPI.downloadAndInstallUpdate({
+      url: updateInfo.installerAsset.downloadUrl,
+      filename: updateInfo.installerAsset.name,
+      expectedSha256: updateInfo.installerAsset.sha256,
+    });
+    if (!res.ok) {
+      setInstallingUpdate(false);
+      setUpdateError(res.error || '自动更新失败，请稍后重试或手动下载');
     }
   };
 
@@ -574,22 +612,49 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
                   <div className="release-notes-box">{updateInfo.notes}</div>
 
+                  {updateProgress && updateProgress.phase !== 'error' && (
+                    <div className="update-progress-card">
+                      <div className="update-progress-head">
+                        <span>{updateProgress.message}</span>
+                        <span className="mono">
+                          {updateProgress.totalBytes && updateProgress.totalBytes > 0
+                            ? `${((updateProgress.receivedBytes || 0) / 1024 / 1024).toFixed(1)} / ${(updateProgress.totalBytes / 1024 / 1024).toFixed(1)} MB`
+                            : `${updateProgress.percent}%`}
+                        </span>
+                      </div>
+                      <div className="update-progress-track">
+                        <div
+                          className="update-progress-fill"
+                          style={{ width: `${Math.min(100, Math.max(0, updateProgress.percent))}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     {updateInfo.installerAsset && (
                       <button
                         type="button"
                         className="btn-primary"
                         style={{ flex: 1 }}
-                        onClick={() => openUrl(updateInfo.installerAsset!.downloadUrl)}
+                        disabled={installingUpdate}
+                        onClick={() => void handleAutoInstallUpdate()}
                       >
-                        <Download size={15} />
-                        <span>下载安装包 ({updateInfo.installerAsset.name})</span>
+                        {installingUpdate ? <Loader2 size={15} /> : <Download size={15} />}
+                        <span>
+                          {installingUpdate
+                            ? '正在自动更新...'
+                            : updateInfo.hasUpdate
+                              ? '立即更新（自动下载并安装）'
+                              : '重新下载并覆盖安装'}
+                        </span>
                       </button>
                     )}
                     {updateInfo.portableAsset && (
                       <button
                         type="button"
                         className="btn-secondary"
+                        disabled={installingUpdate}
                         onClick={() => openUrl(updateInfo.portableAsset!.downloadUrl)}
                       >
                         <Download size={14} /> 便携版

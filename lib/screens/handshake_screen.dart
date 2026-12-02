@@ -157,11 +157,11 @@ class _HandshakeScreenState extends State<HandshakeScreen> {
                     keyboardType: TextInputType.url,
                     textInputAction: TextInputAction.go,
                     onSubmitted: (_) => _submitHandshake(),
-                    decoration: InputDecoration(
+                    decoration: const InputDecoration(
                       labelText: '服务器域名',
                       hintText: '例如：chat.example.com',
-                      prefixIcon: const Icon(Icons.dns_outlined),
-                      border: const OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.dns_outlined),
+                      border: OutlineInputBorder(),
                       helperText: kDebugMode
                           ? '自动补全 https://（Debug 模式已放行 localhost / 127.0.0.1）'
                           : '自动补全 https://，将请求 GET /api/handshake（5 秒超时）',

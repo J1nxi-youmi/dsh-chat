@@ -1,34 +1,19 @@
-# 聊天 App 的后端（二合一）：网页聊天端 + DSH 会话桥。
+# 青屿（Qingyu IM v2.3）DSH Bot 接入插件配置示例
 #
-# 不再需要单独装 dsh-plugin-starlit-bridge：
-#   baseUrl 留空 → 插件内部起一座桥（只监听本机回环），直接跑这条 DSH 里的会话；
-#   baseUrl 填了 → 照旧转发给任意 OpenAI 兼容后端。
-#
-# 想写进「已有会话」而不是新建：把会话 id 填到 sessionId（sessionKey 保持 fixed）。
-#
-# 跨网：填下面三项（中转地址 / 房间 / 密钥），插件会自己连上去；
-# App 端选「中转房间」，填同样的三项就能在任何网络里连过来。
+# 使用步骤：
+# 1. 在青屿客户端（管理员 10001）进入「设置 → Bot」创建 Bot 并复制接入 Token；
+# 2. 在下方填入青屿服务器地址与 Token（也可留空 qingyuBotToken 改由环境变量 QINGYU_BOT_TOKEN 提供）；
+# 3. 保存并重启/重载 DSH 插件，Bot 即自动上线。
 - insert:
     - id: chat
       name: 'dsh-plugin-chat'
       config:
-        host: '0.0.0.0'
-        port: 8792
-        token: 'chatdemo123'
-        # 留空 = 用插件自带的桥（推荐）；填了就走外部 OpenAI 兼容后端
-        baseUrl: ''
-        apiKey: ''
-        # fixed + sessionId：所有聊天都写进这一条会话；sessionId 留空则自动建一条并复用
-        sessionKey: fixed
-        sessionId: ''
-        mode: chat
-        persona: dsh
-        tools: false
-        relayUrl: ''
-        relayRoom: ''
-        relayKey: ''
-        # 青屿 v2.3 Bot 接入（在青屿客户端「设置 → Bot」创建并复制 Token；Token 也可走环境变量 QINGYU_BOT_TOKEN）
-        qingyuServerUrl: ''
+        qingyuServerUrl: 'https://qy.j1nxidsh.top'
         qingyuBotToken: ''
         qingyuWhitelist: '10001'
         qingyuGroupReplyMode: mention
+        mode: chat
+        persona: dsh
+        tools: false
+        sessionKey: fixed
+        sessionId: ''

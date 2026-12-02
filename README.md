@@ -1,135 +1,121 @@
-# 青屿
+# 青屿（Qingyu IM）
 
-连接任意一台 DSH 的原生聊天客户端。**Flutter 一套代码，Android + Windows。**
+自托管私有即时通讯系统（v2.3 全栈架构）：**独立 Node.js 22+ 权威服务端** + **Windows（Electron）桌面端** + **Android（Flutter）手机端** + **轻量 DSH Bot 接入插件**。
 
-界面是 **青屿 · 陪伴版**：暖白底色、鼠尾草绿、双方头像和轻松气泡。  
-按 **70% 日常闲聊、30% 远程协作** 来设计——聊天要自然，文件、图片、语音、搜索和服务器管理也一个不少。
+- **完全私有化**：客户端不硬编码域名，首屏输入自有域名完成同源握手（`GET /api/handshake`），本地缓存按域名严格隔离；
+- **零 C++ 原生编译依赖**：服务端基于 Node.js 22+ 原生 `node:sqlite` + 串行写队列 + `BEGIN IMMEDIATE` 事务；
+- **人与人 / 人与 AI 解耦**：DSH 作为普通 Bot 账号（`90001+` 号段）通过 WebSocket 接入，Bot 离线不影响人与人正常聊天。
 
-> 仓库名仍是 `dsh-chat`，应用显示名统一为「青屿」。
+---
 
-后端是任意一台装着 `dsh-plugin-chat` 的 DSH（手机本机引擎也行，电脑也行）。
+## 仓库结构
 
-## 界面预览
-
-![青屿陪伴版桌面端](assets/screenshots/companion-desktop.png)
-
-![青屿陪伴版子界面](assets/screenshots/companion-subscreens.png)
-
-> 预览包含 Windows 双栏主界面与 Android 聊天页；子界面覆盖设置、连接、个人资料、版本更新、图片预览和输入状态。
-
-## 核心能力
-
-- **青屿主题**：暖白底、鼠尾草绿、轻柔阅读排版；桌面双栏、手机单栏，共享同一套组件
-- **双方头像与方向气泡**：对方左侧、自己右侧；文字气泡朝向头像，图片/文件/语音使用独立圆角卡片
-- **消息**：文字、图片、链接、语音、文件双向收发；`seq` + 幂等发送 + 断线增量补拉，可靠投递
-- **聊天交互**：图片点击全屏预览、长按/右键复制文字、会话列表 `Ctrl + K` 聚焦搜索、当前会话消息搜索
-- **输入区**：统一 `＋` 附件入口、按住说话、表情面板、自动换行；桌面端拖入文件、`Ctrl + V` 粘贴
-- **自定义表情包**：表情面板提供「最近 / 我的表情包 / 表情」标签、搜索、添加和管理删除；表情包随资料云同步，另一端收到 `profile` 事件后自动刷新，点击直接发送
-- **我的资料云同步**：昵称 + 头像存服务器，所有设备自动一致
-- **设置页**：桌面分栏 / 手机分组；服务器、个人资料、版本与更新、更新源、切换 DSH
-- **App 内更新**：设置 → 版本 → 下载并安装（带进度条；GitHub 直连超时自动走 DSH 隧道代理下载）
-- **真实连接状态**：显示实时延迟（定时 ping `/healthz`），断线自动重连
-- **上传上限**：默认 96MB，跟随服务端配置
-- **应用名/图标**：青屿
-
-## 直接下载
-
-`main` 每次提交 CI 都会自动覆盖这几个文件（免登录）：
-
-| 平台 | 链接 | 说明 |
-|---|---|---|
-| Android | <https://github.com/J1nxi-youmi/dsh-chat/releases/latest/download/dsh-chat.apk> | 传到手机装，允许「安装未知来源」 |
-| Windows（安装包） | <https://github.com/J1nxi-youmi/dsh-chat/releases/latest/download/dsh-chat-setup.exe> | 双击安装，可改安装位置、自动建桌面快捷方式 |
-| Windows（便携） | <https://github.com/J1nxi-youmi/dsh-chat/releases/latest/download/dsh-chat-windows.zip> | 解压后跑 `dsh_chat.exe` |
-
-> 安装包用固定的 keystore 签名（`tool/android/dsh-chat.jks`），所以 Android 以后可以直接覆盖安装；
-> 第一次从旧版本（debug 签名）换过来需要先卸载一次。
-
-## 桌面端体验
-
-- **双栏布局**：左侧会话列表（头像 / 筛选 / 预览 / 时间），右侧居中对话区
-- 初始窗口 980×660，最小 780×560
-- 会话搜索支持 `Ctrl + K` 聚焦、`Esc` 清空
-- Enter 发送，Shift + Enter 换行
-- 文件直接拖进聊天框；Ctrl+V 粘贴图片或文件
-- 图片点击全屏预览；语音显示波形，按住说话、松开发送、上滑取消
-
-## 手机端体验
-
-- 同一套青屿暖白主题：会话列表 + 气泡对话 + 分组设置
-- 头像进入「我的资料」；顶栏搜索会话
-- 图片点开大图，链接点开浏览器，文件交给系统程序
-- 输入区：`＋` 选择图片/文件、表情面板、按住说话、圆形发送键
-- 断线自动重连（SSE），回复一条条冒出来
-
-## 自己构建（不用装 Android SDK / Visual Studio）
-
-仓库里只有 `lib/`、`pubspec.yaml` 和补丁脚本，平台工程由 CI 现生成：
-
-1. 推到 GitHub 的 `main` 分支；
-2. **Actions** 里会自动跑 `build-apk` 和 `build-windows`；
-3. 成功后在 **Artifacts** 下 `dsh-chat-apk` / `dsh-chat-windows`，同时覆盖到 `latest-build` release。
-
-第一次构建大约 5–8 分钟，之后有缓存会快很多。
-
-> 本地也能编（装 Flutter + Android SDK / Visual Studio 就行）：
-> `flutter create --platforms=android . && flutter build apk`。
-> 只跑静态检查的话 `flutter pub get && flutter analyze` 就够。
-
-## 连哪台 DSH
-
-App 第一次打开会要两样东西：
-
-| 字段 | 例子 | 从哪来 |
-|---|---|---|
-| 服务器地址 | `http://192.168.1.101:8792` | 那台 DSH 上 `dsh-plugin-chat` 的端口 |
-| 令牌 | `chatdemo123` | 同一个插件的配置 |
-
-- 同一 WiFi：直接填内网 IP；
-- 跨网：填中转给的地址（配了 `relayUrl` 的话），或者固定域名的隧道地址。
-- 换机器：设置页「换一台 DSH」，重新填即可。
-
-## 后端要做什么
-
-在 DSH 那台机器上**只装一个插件**：本仓库的 [`plugin/`](plugin/README.md)（`dsh-plugin-chat`）。
-
-- 它自带一个 OpenAI 兼容的桥（只监听本机回环，端口可在配置里改），把聊天直接跑成这条 DSH 里的一轮；
-  不用再单独装 `dsh-plugin-starlit-bridge`（已经合并进来了）；
-- 所有聊天默认写进**同一条会话**（`sessionKey: fixed`）。想写进某条已有会话，
-  把它的会话 id 填到插件配置的 `sessionId` 里；留空则自动建一条并一直复用；
-- 想接别的大模型也可以：把 `baseUrl` 填成任意 OpenAI 兼容地址即可（留空就用内置桥）。
-
-安装步骤、配置项都在 [plugin/README.md](plugin/README.md)。
-
-然后 App 连 `dsh-plugin-chat` 的地址就行。
-
-## 目录
-
-```
-lib/
-  main.dart                        入口、启动时读上次连接
-  src/
-    api.dart                       HTTP + SSE 客户端，断线重连
-    models.dart                    会话/消息/附件
-    theme.dart                     青屿配色、背景、头像与通用组件
-    screens/connect_screen.dart          填地址和令牌
-    screens/conversations_screen.dart    手机会话列表
-    screens/desktop_home.dart            Windows 双栏主界面
-    screens/chat_screen.dart             对话、发消息、录音、选文件、表情
-    screens/settings_screen.dart         设置：桌面分栏 / 手机分组
-    screens/version_screen.dart          版本与更新
-    widgets/message_bubble.dart          气泡：文字/链接/图片/语音/文件
-    widgets/message_search_dialog.dart   当前会话消息搜索
-  assets/screenshots/                    青屿界面预览
-tool/patch_android.sh             CI 里补权限和明文 HTTP
-tool/patch_windows.ps1            CI 里给生成的 CMakeLists 加 MSVC 兼容宏
-.github/workflows/build.yml       出 APK
-.github/workflows/build-windows.yml  出 Windows 包
+```text
+.
+├── server/                 # Node.js 22+ TypeScript 权威服务端（HTTP + WS + SQLite + 本地语音转文字）
+│   ├── src/                # 握手、认证、设备、管理员 Bot/邀请码、好友、会话、群成员、消息、富媒体、转写
+│   ├── scripts/            # 云端本地语音转文字（sherpa-onnx + SenseVoice int8）一键部署脚本
+│   ├── cli.ts              # 本地运维 CLI（改密、邀请码、Bot 管理、列用户）
+│   └── API.md              # 完整 HTTP & WebSocket 接口文档
+├── clients/electron/       # Windows 桌面端（Electron + React + TypeScript + Vite）
+├── lib/                    # Android 手机端（Flutter Material 3）
+├── plugin/                 # 轻量 DSH Bot 接入插件（通过 WS 接入青屿 v2.3 服务端）
+├── installer/              # Windows Inno Setup 安装器脚本（支持静默覆盖升级）
+└── .github/workflows/      # 双端拆分 CI（build-android.yml + build-windows.yml -> build.yml 汇总发版；plugin.yml 独立发版）
 ```
 
-## 已知限制
+---
 
-- iOS 还没做；需要 macOS + Xcode 才能编。
-- 语音是「发语音条」，模型听到的是转写文字（后端配了 ASR 才有，没配就只有「语音，约 N 秒」）。
-- 附件走 HTTP 直连；如果后端只走中转，图片/语音暂时拿不到。
-- 大文件上限默认 96MB：插件 `config.json` 的 `maxUploadBytes`（字节）或网页设置页可改；App 启动时会读 `/healthz` 的上限并跟随。
+## 核心特性
+
+### Windows 桌面端（Electron）
+- **独立登录小窗 & 三栏主界面**：未登录阶段为 `540 × 620` 独立居中窗口，登录后自动展开为三栏布局（最左侧纵向「消息 / 联系人 / 设置」导航栏）；
+- **原生渲染与虚拟列表**：采用 `Microsoft YaHei UI` 系统次像素渲染（跟随系统/手动浅深色切换），`@tanstack/react-virtual` 虚拟列表 + 按 `host` 隔离本地缓存 0ms 首屏秒开；
+- **完整富媒体与交互**：窗口拖拽上传 & `Ctrl + V` 粘贴进入待发送预览栏、图片应用内全屏灯箱（缩放/另存为/ESC）、自定义表情包面板、语音录制/播放与一键转文字、消息与会话右键菜单、`Ctrl + K` 快捷搜索；
+- **桌面常驻与一键静默更新**：支持关闭窗口最小化到系统托盘后台收消息与原生桌面通知；内置「更新」页流式下载安装包、SHA256 校验、静默覆盖安装并自动重启；
+- **管理员图形化管理**：管理员 `10001` 可直接在客户端「设置 → 邀请码 / Bot」管理邀请码、创建 Bot、修改 Bot 昵称/上传头像、签发与复制 Token。
+
+### Android 手机端（Flutter）
+- 完整对接青屿 v2.3 握手协议、UID 登录与邀请码注册、原生 WebSocket 实时推送与断线重连；
+- 底部「消息 / 联系人」导航栏，支持好友搜索审批、好友资料卡、我的群聊与成员管理、新建群聊、已读同步、图片/文件上传与全屏缩放预览、语音气泡一键转文字。
+
+### 轻量 DSH Bot 插件（`plugin/`）
+- 专注通过 WebSocket 接入青屿 v2.3 服务端，内置本机回环 DSH 会话桥；
+- 支持白名单上下文隔离（`qingyu:owner:<roomId>` vs `qingyu:<roomId>:<uid>`）、幂等防重发（`client_msg_id = bot:<msg.id>`）、群聊 `@`/昵称触发策略及语音消息自动转文字理解。
+
+---
+
+## 下载客户端与插件
+
+前往本仓库的 **[Releases](../../releases)** 页面：
+- **客户端最新构建（`latest-build`）**：
+  - Windows 安装包：`dsh-chat-setup.exe`（支持自定义目录、桌面快捷方式及应用内一键静默更新）
+  - Windows 便携版：`dsh-chat-windows.zip`（解压运行 `dsh_chat.exe`）
+  - Android 安装包：`dsh-chat.apk`
+- **DSH Bot 插件（`plugin-v*` 预发布）**：
+  - 下载 `dsh-plugin-chat-<version>.tgz` 解包安装到 DSH 插件目录，配置说明见 [plugin/README.md](plugin/README.md)。
+
+---
+
+## 服务端快速部署（Linux / Node.js 22+）
+
+### 1. 拉取并启动后端
+
+```bash
+git clone https://github.com/J1nxi-youmi/dsh-chat.git
+cd dsh-chat/server
+npm install
+cp -n .env.example .env
+# 编辑 .env，设置 PUBLIC_URL=https://你的域名
+npm start
+```
+
+> 首次启动空库时，控制台会打印管理员账号 `10001` 的初始随机密码，请妥善保存。公网访问建议通过 Nginx / Caddy 反向代理 HTTP 与 WebSocket（`/ws`）至 `127.0.0.1:3000` 并启用 HTTPS。
+
+### 2. 配置 `systemd` 后台永久保活
+
+```bash
+NODE_BIN=$(which node)
+NODE_DIR=$(dirname "$NODE_BIN")
+
+cat > /etc/systemd/system/qingyu.service <<EOF
+[Unit]
+Description=Qingyu IM v2.3 Server
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/dsh-chat/server
+Environment=PATH=${NODE_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=NODE_ENV=production
+ExecStart=${NODE_BIN} /root/dsh-chat/server/node_modules/.bin/tsx index.ts
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now qingyu
+```
+
+### 3. 一键部署云端本地语音转文字（可选，双端共用）
+
+内置阿里开源 `SenseVoice-small int8` 量化模型（纯 CPU 约 1 秒出简体中文结果，Windows 与 Android 端共用 `POST /api/transcribe`）：
+
+```bash
+cd /root/dsh-chat && bash server/scripts/install-local-asr.sh
+```
+
+> 也可以在 `server/.env` 中配置 `STT_API_URL` / `STT_API_KEY` 使用云端 OpenAI 兼容语音转写接口。
+
+---
+
+## 更多文档
+
+- 服务端接口文档：[server/API.md](server/API.md)
+- DSH 插件说明：[plugin/README.md](plugin/README.md)
+- 更新日志：[CHANGELOG.md](CHANGELOG.md) · [plugin/CHANGELOG.md](plugin/CHANGELOG.md)

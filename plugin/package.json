@@ -1,8 +1,8 @@
 {
   "name": "dsh-plugin-chat",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
-  "description": "聊天 App 的后端：网页聊天端（左下角 ⚙ 是设置页，可改系统提示词、上传上限等）+ HTTP API；自带跑 DSH 会话的 OpenAI 兼容桥，不用再单独装 starlit-bridge；配置里的 sessionKey / sessionId 可以指定所有聊天写进哪条会话。",
+  "description": "青屿（Qingyu IM v2.3）DSH Bot 接入插件：通过 WebSocket 接入自托管青屿服务端，将 DSH 化身 Bot 在私聊与群聊中对话。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
@@ -14,19 +14,14 @@
   },
   "files": [
     "lib",
-    "public",
-    "relay",
+    "public/icon.svg",
     "locale",
-    "server.mjs",
     "cordis.patch.yml",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "README.md"
   ],
   "scripts": {
-    "test": "node test/reliability.mjs",
-    "test:e2e": "node test/e2e/web-e2e.mjs",
     "test:queue": "node test/session-queue.test.mjs",
-    "test:turns": "node test/turns.mjs",
-    "test:update": "node test/update.test.mjs",
     "test:metadata": "node test/metadata.test.mjs"
   },
   "license": "MIT",

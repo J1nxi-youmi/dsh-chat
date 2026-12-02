@@ -27,22 +27,10 @@ jobs:
         with:
           node-version: '24'
 
-      # 三个测试都只依赖 node 内置模块，不用先装依赖。
-      - name: 协议可靠性（seq / 幂等 / 重发 / since）
-        working-directory: plugin
-        run: node test/reliability.mjs
-
-      - name: 回合调度（跨会话并行 / 同会话串行）
-        working-directory: plugin
-        run: node test/turns.mjs
-
+      # 插件精简为纯青屿 v2.3 Bot 适配器，仅保留内置桥会话队列与插件元数据校验。
       - name: 桥的会话队列
         working-directory: plugin
         run: node test/session-queue.test.mjs
-
-      - name: 插件版本检查
-        working-directory: plugin
-        run: node test/update.test.mjs
 
       - name: 插件门面（标题 / 描述 / 介绍页 / 图标）
         working-directory: plugin

@@ -213,6 +213,16 @@ class HttpQingyuBackend implements QingyuBackend {
               _notify();
             } else if (type == 'auth.error') {
               _disconnectWs();
+            } else if (type == 'profile.sync' &&
+                decoded['user'] is Map<String, dynamic>) {
+              final updated = _parseProfile(
+                decoded['user'] as Map<String, dynamic>,
+              );
+              if (updated.uid == _session?.uid) {
+                _applyProfile(updated);
+              } else {
+                _notify();
+              }
             } else if (type == 'msg.new' ||
                 type == 'msg.revoke' ||
                 type == 'read.sync') {

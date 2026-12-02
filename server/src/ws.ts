@@ -272,6 +272,43 @@ export class QingyuWsGateway {
     });
   }
 
+  broadcastProfileSync(user: {
+    uid: number;
+    role: string;
+    nickname: string;
+    avatar_url: string;
+    created_at: number;
+  }): void {
+    // 推送给自己所有在线设备 + 与自己在同一会话的在线联系人
+    const peers = this.db
+      .prepare(`
+        SELECT DISTINCT rm2.uid
+        FROM room_members rm1
+        JOIN room_members rm2 ON rm1.room_id = rm2.room_id
+        WHERE rm1.uid = ?
+      `)
+      .all(user.uid) as Array<{ uid: number }>;
+
+    const targetUids = new Set<number>([user.uid]);
+    for (const row of peers) {
+      targetUids.add(row.uid);
+    }
+
+    const raw = JSON.stringify({
+      type: 'profile.sync',
+      user,
+    });
+    for (const targetUid of targetUids) {
+      const sockets = this.socketsByUid.get(targetUid);
+      if (!sockets) continue;
+      for (const ws of sockets) {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(raw);
+        }
+      }
+    }
+  }
+
   disconnectUser(uid: number, reason = 'Session invalidated'): void {
     const sockets = this.socketsByUid.get(uid);
     if (!sockets) return;

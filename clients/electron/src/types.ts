@@ -182,7 +182,8 @@ export type WsIncomingEvent =
       deleted_at: number;
       revoked_by: number;
     }
-  | { type: 'read.sync'; room_id: string; uid: number; read_seq: number };
+  | { type: 'read.sync'; room_id: string; uid: number; read_seq: number }
+  | { type: 'profile.sync'; user: UserProfile };
 
 export type ThemeMode = 'system' | 'light' | 'dark';
 

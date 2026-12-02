@@ -166,14 +166,18 @@ export function createQingyuServer({
       }
 
       if (method === 'PATCH' && (pathname === '/api/me' || pathname === '/api/profile')) {
-        return sendJson(res, 200, await handleUpdateProfile(db, auth, req));
+        const updated = await handleUpdateProfile(db, auth, req);
+        wsGateway.broadcastProfileSync(updated);
+        return sendJson(res, 200, updated);
       }
 
       if (
         method === 'POST' &&
         (pathname === '/api/me/avatar' || pathname === '/api/profile/avatar')
       ) {
-        return sendJson(res, 200, await handleUploadAvatar(db, auth, req, avatarsDir));
+        const updated = await handleUploadAvatar(db, auth, req, avatarsDir);
+        wsGateway.broadcastProfileSync(updated);
+        return sendJson(res, 200, updated);
       }
 
       // ---- 5. 管理员邀请码管理（仅 uid===10001 && role==='admin'，否则 404） ----
@@ -206,7 +210,9 @@ export function createQingyuServer({
         const botUid = Number(adminBotMatch[1]);
         if (method === 'PATCH') {
           const body = await readJsonBody(req);
-          return sendJson(res, 200, await handleAdminUpdateBot(db, auth, botUid, body));
+          const result = await handleAdminUpdateBot(db, auth, botUid, body);
+          wsGateway.broadcastProfileSync(result.bot);
+          return sendJson(res, 200, result);
         }
         if (method === 'DELETE') {
           return sendJson(res, 200, await handleAdminDeleteBot(db, auth, botUid));
@@ -216,11 +222,9 @@ export function createQingyuServer({
       const adminBotAvatarMatch = pathname.match(/^\/api\/admin\/bots\/(\d+)\/avatar$/);
       if (method === 'POST' && adminBotAvatarMatch) {
         const botUid = Number(adminBotAvatarMatch[1]);
-        return sendJson(
-          res,
-          200,
-          await handleAdminUploadBotAvatar(db, auth, botUid, req, avatarsDir),
-        );
+        const result = await handleAdminUploadBotAvatar(db, auth, botUid, req, avatarsDir);
+        wsGateway.broadcastProfileSync(result.bot);
+        return sendJson(res, 200, result);
       }
 
       const adminBotTokenMatch = pathname.match(/^\/api\/admin\/bots\/(\d+)\/token$/);

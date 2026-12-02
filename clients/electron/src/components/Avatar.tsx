@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 interface AvatarProps {
   name: string;
@@ -8,6 +8,9 @@ interface AvatarProps {
 
 export const Avatar: React.FC<AvatarProps> = ({ name, src, size = 38 }) => {
   const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
   const letter = (name || '青').trim().slice(0, 1).toUpperCase();
 
   return (

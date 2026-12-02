@@ -435,6 +435,10 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
       onStateChange: (state) => {
         setWsState(state);
         if (state === 'connected') {
+          void api
+            .getMe()
+            .then((me) => onUserUpdated(me))
+            .catch(() => undefined);
           void refreshRooms();
           if (activeRoomIdRef.current) {
             void syncRoomIncremental(activeRoomIdRef.current);
@@ -544,6 +548,31 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
               ),
             );
           }
+        } else if (event.type === 'profile.sync' && event.user) {
+          const updated = event.user;
+          if (updated.uid === session.uid) {
+            onUserUpdated(updated);
+          }
+          // 同步刷新会话列表与当前已加载消息里的头像与昵称
+          setMessagesByRoom((prev) => {
+            const next: Record<string, MessageDTO[]> = {};
+            for (const [rid, list] of Object.entries(prev)) {
+              let changed = false;
+              const mapped = list.map((m) => {
+                if (m.sender_uid !== updated.uid) return m;
+                changed = true;
+                return {
+                  ...m,
+                  sender_nickname: updated.nickname || m.sender_nickname,
+                  sender_avatar_url: updated.avatar_url,
+                };
+              });
+              next[rid] = changed ? mapped : list;
+              if (changed) void saveCachedMessages(server.host, rid, mapped);
+            }
+            return next;
+          });
+          void refreshRooms();
         }
       },
     });

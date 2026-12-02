@@ -138,3 +138,4 @@
 - 新消息：`{ "type": "msg.new", "room_id": "dm:10001_90001", "message": { ...MessageDTO } }`
 - 撤回：`{ "type": "msg.revoke", "room_id": "dm:10001_90001", "id": "msg_...", "seq": 2, "deleted_at": 1700000000000, "revoked_by": 10001 }`
 - 多端已读同步：`{ "type": "read.sync", "room_id": "dm:10001_90001", "uid": 10001, "read_seq": 2 }`
+- 多端资料同步（头像/昵称变更）：`{ "type": "profile.sync", "user": { "uid": 10001, "role": "admin", "nickname": "新昵称", "avatar_url": "/api/avatars/...", "created_at": 1700000000000 } }`

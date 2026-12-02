@@ -1,16 +1,30 @@
 {
   "name": "qingyu-server",
-  "version": "1.0.0",
-  "description": "青屿（Qingyu IM）Node.js 22 自托管后端服务",
+  "version": "2.3.0",
+  "description": "青屿（Qingyu IM v2.3）Node.js 22+ TypeScript 权威服务端",
   "type": "module",
   "private": true,
   "engines": {
     "node": ">=22.5.0"
   },
   "scripts": {
-    "start": "node index.mjs",
-    "cli": "node cli.mjs",
-    "reset-password": "node cli.mjs reset-password",
-    "create-invite": "node cli.mjs create-invite"
+    "start": "tsx index.ts",
+    "dev": "tsx watch index.ts",
+    "build": "tsc",
+    "start:dist": "node dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "cli": "tsx cli.ts",
+    "reset-password": "tsx cli.ts reset-password",
+    "create-invite": "tsx cli.ts create-invite",
+    "create-bot-token": "tsx cli.ts create-bot-token"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/ws": "^8.5.13",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
   }
 }

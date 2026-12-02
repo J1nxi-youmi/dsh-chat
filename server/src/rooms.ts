@@ -1,0 +1,254 @@
+import type { DatabaseSync } from 'node:sqlite';
+
+import { runWriteTx } from './db.js';
+import { HttpError } from './http-utils.js';
+
+export function makeDmRoomId(u1: number, u2: number): string {
+  const [a, b] = u1 < u2 ? [u1, u2] : [u2, u1];
+  return `dm:${a}_${b}`;
+}
+
+/**
+ * 同步函数：必须在 BEGIN IMMEDIATE 事务内调用。
+ */
+export function ensureDmRoomSync(
+  db: DatabaseSync,
+  u1: number,
+  u2: number,
+  now: number,
+): { roomId: string; created: boolean } {
+  if (u1 === u2) {
+    throw new HttpError(400, '不能与自己创建私聊');
+  }
+  const roomId = makeDmRoomId(u1, u2);
+  const existing = db.prepare('SELECT id FROM rooms WHERE id = ?').get(roomId) as
+    | { id: string }
+    | undefined;
+
+  if (!existing) {
+    db.prepare(`
+      INSERT INTO rooms (id, type, title, last_seq, updated_at)
+      VALUES (?, 'dm', '', 0, ?)
+    `).run(roomId, now);
+  }
+
+  db.prepare(`
+    INSERT OR IGNORE INTO room_members (room_id, uid, role, read_seq, joined_at)
+    VALUES (?, ?, 'member', 0, ?)
+  `).run(roomId, u1, now);
+  db.prepare(`
+    INSERT OR IGNORE INTO room_members (room_id, uid, role, read_seq, joined_at)
+    VALUES (?, ?, 'member', 0, ?)
+  `).run(roomId, u2, now);
+
+  return { roomId, created: !existing };
+}
+
+export async function createDmRoom(
+  db: DatabaseSync,
+  uid: number,
+  targetUid: number,
+): Promise<{ id: string; type: 'dm'; created: boolean }> {
+  if (!Number.isInteger(targetUid) || targetUid <= 0) {
+    throw new HttpError(400, '无效的目标 UID');
+  }
+  const target = db.prepare('SELECT uid FROM users WHERE uid = ?').get(targetUid) as
+    | { uid: number }
+    | undefined;
+  if (!target) {
+    throw new HttpError(404, '目标用户不存在');
+  }
+
+  const now = Date.now();
+  const res = await runWriteTx(db, () => ensureDmRoomSync(db, uid, targetUid, now));
+  return { id: res.roomId, type: 'dm', created: res.created };
+}
+
+export async function createGroupRoom(
+  db: DatabaseSync,
+  ownerUid: number,
+  titleRaw: string,
+  memberUidsRaw: unknown[],
+): Promise<{ id: string; gid: number; type: 'group'; title: string; member_uids: number[] }> {
+  const title = titleRaw.trim();
+  if (!title || title.length > 64) {
+    throw new HttpError(400, '群名称不能为空且长度不能超过 64 个字符');
+  }
+
+  const uniqueMembers = new Set<number>([ownerUid]);
+  for (const raw of memberUidsRaw) {
+    const n = Number(raw);
+    if (Number.isInteger(n) && n > 0) uniqueMembers.add(n);
+  }
+
+  const now = Date.now();
+  return runWriteTx(db, () => {
+    const validMembers: number[] = [];
+    for (const memberUid of uniqueMembers) {
+      const exists = db.prepare('SELECT uid FROM users WHERE uid = ?').get(memberUid);
+      if (exists) validMembers.push(memberUid);
+    }
+
+    const insertGroup = db
+      .prepare('INSERT INTO groups (title, owner_uid, created_at) VALUES (?, ?, ?)')
+      .run(title, ownerUid, now);
+    const gid = Number(insertGroup.lastInsertRowid);
+    const roomId = `group:${gid}`;
+
+    db.prepare(`
+      INSERT INTO rooms (id, type, title, last_seq, updated_at)
+      VALUES (?, 'group', ?, 0, ?)
+    `).run(roomId, title, now);
+
+    const insertMember = db.prepare(`
+      INSERT INTO room_members (room_id, uid, role, read_seq, joined_at)
+      VALUES (?, ?, ?, 0, ?)
+    `);
+    for (const memberUid of validMembers) {
+      insertMember.run(roomId, memberUid, memberUid === ownerUid ? 'owner' : 'member', now);
+    }
+
+    return {
+      id: roomId,
+      gid,
+      type: 'group' as const,
+      title,
+      member_uids: validMembers,
+    };
+  });
+}
+
+export function getRoomMemberUids(db: DatabaseSync, roomId: string): number[] {
+  const rows = db
+    .prepare('SELECT uid FROM room_members WHERE room_id = ?')
+    .all(roomId) as Array<{ uid: number }>;
+  return rows.map((r) => r.uid);
+}
+
+export function assertRoomMember(db: DatabaseSync, roomId: string, uid: number): { role: string } {
+  const row = db
+    .prepare('SELECT role FROM room_members WHERE room_id = ? AND uid = ?')
+    .get(roomId, uid) as { role: string } | undefined;
+  if (!row) {
+    throw new HttpError(403, '你不是该会话的成员');
+  }
+  return row;
+}
+
+export function listUserRooms(db: DatabaseSync, uid: number) {
+  const rows = db
+    .prepare(`
+      SELECT r.id, r.type, r.title, r.last_seq, r.updated_at,
+             rm.role AS my_role, rm.read_seq,
+             m.text AS last_text, m.deleted_at AS last_deleted_at,
+             m.attachments_json AS last_attachments_json
+      FROM room_members rm
+      JOIN rooms r ON r.id = rm.room_id
+      LEFT JOIN messages m
+        ON m.room_id = r.id AND m.seq = r.last_seq
+      WHERE rm.uid = ?
+      ORDER BY r.updated_at DESC
+    `)
+    .all(uid) as Array<{
+    id: string;
+    type: string;
+    title: string;
+    last_seq: number;
+    updated_at: number;
+    my_role: string;
+    read_seq: number;
+    last_text: string | null;
+    last_deleted_at: number | null;
+    last_attachments_json: string | null;
+  }>;
+
+  const peerStmt = db.prepare(`
+    SELECT u.uid, u.nickname, u.avatar_url
+    FROM room_members rm
+    JOIN users u ON u.uid = rm.uid
+    WHERE rm.room_id = ? AND rm.uid != ?
+    LIMIT 1
+  `);
+
+  return {
+    items: rows.map((row) => {
+      let title = row.title;
+      let avatarUrl = '';
+      let peerUid: number | null = null;
+
+      if (row.type === 'dm') {
+        const peer = peerStmt.get(row.id, uid) as
+          | { uid: number; nickname: string; avatar_url: string }
+          | undefined;
+        if (peer) {
+          peerUid = peer.uid;
+          title = peer.nickname || String(peer.uid);
+          avatarUrl = peer.avatar_url || '';
+        }
+      }
+
+      let lastPreview = '';
+      if (row.last_seq > 0) {
+        if (row.last_deleted_at !== null) {
+          lastPreview = '撤回了一条消息';
+        } else if (row.last_text && row.last_text.trim()) {
+          lastPreview = row.last_text;
+        } else if (row.last_attachments_json && row.last_attachments_json !== '[]') {
+          lastPreview = '[附件]';
+        }
+      }
+
+      return {
+        id: row.id,
+        type: row.type,
+        title: title || row.id,
+        avatar_url: avatarUrl,
+        peer_uid: peerUid,
+        my_role: row.my_role,
+        last_seq: row.last_seq,
+        read_seq: row.read_seq,
+        unread_count: Math.max(0, row.last_seq - row.read_seq),
+        last_message: lastPreview,
+        updated_at: row.updated_at,
+      };
+    }),
+  };
+}
+
+export async function markRoomRead(
+  db: DatabaseSync,
+  roomId: string,
+  uid: number,
+  readSeqInput: number,
+): Promise<{ room_id: string; uid: number; read_seq: number }> {
+  if (!Number.isInteger(readSeqInput) || readSeqInput < 0) {
+    throw new HttpError(400, 'read_seq 必须为非负整数');
+  }
+
+  return runWriteTx(db, () => {
+    assertRoomMember(db, roomId, uid);
+    const room = db.prepare('SELECT last_seq FROM rooms WHERE id = ?').get(roomId) as
+      | { last_seq: number }
+      | undefined;
+    if (!room) {
+      throw new HttpError(404, '会话不存在');
+    }
+
+    const clamped = Math.min(readSeqInput, room.last_seq);
+    db.prepare(`
+      UPDATE room_members
+      SET read_seq = MAX(read_seq, ?)
+      WHERE room_id = ? AND uid = ?
+    `).run(clamped, roomId, uid);
+
+    const updated = db
+      .prepare('SELECT read_seq FROM room_members WHERE room_id = ? AND uid = ?')
+      .get(roomId, uid) as { read_seq: number };
+
+    return {
+      room_id: roomId,
+      uid,
+      read_seq: updated.read_seq,
+    };
+  });
+}

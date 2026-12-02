@@ -1,31 +1,38 @@
-# 青屿后端（Qingyu Server）
+# 青屿后端（Qingyu Server · v2.3）
 
-基于 **Node.js 22+** 零第三方依赖实现，直接使用内置 `node:sqlite` 与 `node:crypto`（scrypt），与根目录 Flutter 客户端协议 100% 对齐。
+严格按 `docs/im_v2_3.md` 终稿实现的 **Node.js 22+ TypeScript** 权威服务端，基于原生 `node:sqlite`（单写连接 + `withWriteQueue` + `BEGIN IMMEDIATE`）与 `ws` 网关，无任何需要 C++ 编译的原生依赖。
 
 ## 快速启动
 
 ```bash
 cd server
+npm install
 cp .env.example .env
-# 按需编辑 .env，将 PUBLIC_URL 改为你的公网域名（例如 https://qy.j1nxidsh.top）
-node index.mjs
+# 编辑 .env，设置 PUBLIC_URL=https://qy.j1nxidsh.top
+npm start
 ```
 
-首次启动数据库为空时，会自动在 `server/data/qingyu.db` 初始化管理员账号，并在控制台打印初始 `UID` 与随机密码。
+首次启动数据库为空时，服务端会按外键顺序自动初始化：
+1. Bot `90001`（DSH）
+2. 群号 `groups` 起点（`100001+`）
+3. 管理员账号 `10001`（控制台打印初始随机密码）与默认私聊 `dm:10001_90001`
 
-## 本地运维 CLI
+## 运维 CLI
 
 ```bash
-# 重置指定 UID 密码（省略密码则随机生成），并立即失效其全部旧 Token
-node server/cli.mjs reset-password 10001
+# 重置指定 UID 密码并吊销其全部设备 token
+npm run reset-password -- 10001
 
-# 生成邀请码
-node server/cli.mjs create-invite --max-uses=5 --note="内测邀请"
+# 生成 72 小时有效的注册邀请码
+npm run create-invite -- --hours=72
 
-# 查看所有用户
-node server/cli.mjs list-users
+# 为 90001 号 DSH Bot 签发设备 token（写入环境变量 QINGYU_BOT_TOKEN）
+npm run create-bot-token -- dsh-plugin-qingyu
+
+# 查看全部用户
+npx tsx cli.ts list-users
 ```
 
-## DSH Bot / 插件消息钩子
+## 接口文档
 
-可通过 `createQingyuServer()` 暴露的 `hooks` 注册自定义消息监听与回复逻辑，详见 `server/src/hooks.mjs`。
+完整 HTTP 与 WebSocket 协议见 [API.md](./API.md)。

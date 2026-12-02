@@ -8,7 +8,7 @@ export const SERVER_ROOT = path.resolve(__dirname, '..');
 /**
  * 零依赖加载 server/.env，不覆盖外部已注入的环境变量。
  */
-export function loadEnvFile(envPath = path.join(SERVER_ROOT, '.env')) {
+export function loadEnvFile(envPath: string = path.join(SERVER_ROOT, '.env')): void {
   if (!fs.existsSync(envPath)) return;
   const content = fs.readFileSync(envPath, 'utf8');
   for (const rawLine of content.split(/\r?\n/)) {

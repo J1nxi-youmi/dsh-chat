@@ -8,6 +8,19 @@
 
 ---
 
+## 界面预览
+
+### 独立服务器连接与登录小窗（`540 × 620`）
+![青屿独立登录与握手小窗](docs/screenshots/v23-login.jpg)
+
+### Windows 三栏主界面（纵向导航 + 表情包 + 附件预览 + 右键菜单）
+![青屿三栏桌面端主界面](docs/screenshots/v23-desktop.jpg)
+
+### 应用内图片全屏灯箱 & 设置 / 一键静默更新页
+![青屿图片灯箱与设置更新页](docs/screenshots/v23-lightbox-settings.jpg)
+
+---
+
 ## 仓库结构
 
 ```text

@@ -461,7 +461,7 @@ class _ChatPaneState extends State<ChatPane> {
 
   Future<void> _pickAndSendFile() async {
     if (_sending) return;
-    final picked = await FilePicker.platform.pickFiles(withData: true);
+    final picked = await FilePicker.pickFiles(withData: true);
     if (picked == null || picked.files.isEmpty) return;
     final file = picked.files.first;
     List<int>? bytes = file.bytes;
@@ -816,7 +816,12 @@ class _ChatPaneState extends State<ChatPane> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: InkWell(
-        onTap: () => _openExternalUrl(url),
+        onTap: () {
+          final uri = Uri.tryParse(url);
+          if (uri != null) {
+            launchUrl(uri, mode: LaunchMode.externalApplication);
+          }
+        },
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

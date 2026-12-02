@@ -6,8 +6,8 @@ on:
       run_number:
         description: '统一构建号（由 build.yml 传入）'
         required: false
-        type: number
-        default: 0
+        type: string
+        default: ''
   workflow_dispatch:
 
 permissions:
@@ -52,7 +52,7 @@ jobs:
 
       - name: Build APK
         env:
-          BUILD_NUM: ${{ inputs.run_number != 0 && inputs.run_number || github.run_number }}
+          BUILD_NUM: ${{ inputs.run_number || github.run_number }}
         run: |
           set -o pipefail
           echo "commit: $GITHUB_SHA" > build.log

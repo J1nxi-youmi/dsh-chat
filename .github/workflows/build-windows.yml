@@ -6,8 +6,8 @@ on:
       run_number:
         description: '统一构建号（由 build.yml 传入）'
         required: false
-        type: number
-        default: 0
+        type: string
+        default: ''
   workflow_dispatch:
 
 permissions:
@@ -37,7 +37,7 @@ jobs:
         working-directory: clients/electron
         shell: pwsh
         env:
-          BUILD_NUM: ${{ inputs.run_number != 0 && inputs.run_number || github.run_number }}
+          BUILD_NUM: ${{ inputs.run_number || github.run_number }}
         run: |
           $ErrorActionPreference = "Continue"
           $version = (pwsh -NoProfile -ExecutionPolicy Bypass -File ..\..\tool\version.ps1 $env:BUILD_NUM).Trim()
@@ -61,7 +61,7 @@ jobs:
         if: success()
         shell: pwsh
         env:
-          BUILD_NUM: ${{ inputs.run_number != 0 && inputs.run_number || github.run_number }}
+          BUILD_NUM: ${{ inputs.run_number || github.run_number }}
         run: |
           $candidates = @(
             "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",

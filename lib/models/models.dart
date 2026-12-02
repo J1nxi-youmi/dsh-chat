@@ -272,3 +272,93 @@ class RoomMember {
   final String role;
   final String userRole;
 }
+
+class DeviceInfo {
+  const DeviceInfo({
+    required this.id,
+    required this.platform,
+    required this.deviceName,
+    required this.lastSeenAt,
+    required this.current,
+  });
+
+  final String id;
+  final String platform;
+  final String deviceName;
+  final DateTime lastSeenAt;
+  final bool current;
+}
+
+class InviteCodeItem {
+  const InviteCodeItem({
+    required this.code,
+    required this.status,
+    required this.expiresAt,
+    this.usedBy,
+  });
+
+  final String code;
+  final String status;
+  final DateTime expiresAt;
+  final int? usedBy;
+}
+
+class BotAccount {
+  const BotAccount({
+    required this.uid,
+    required this.nickname,
+    this.avatarUrl,
+    this.deviceCount = 0,
+  });
+
+  final int uid;
+  final String nickname;
+  final String? avatarUrl;
+  final int deviceCount;
+}
+
+class BotCreatedResult {
+  const BotCreatedResult({
+    required this.bot,
+    required this.token,
+    this.password,
+  });
+
+  final BotAccount bot;
+  final String token;
+  final String? password;
+}
+
+class CustomSticker {
+  const CustomSticker({
+    required this.id,
+    required this.mediaId,
+    required this.name,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String mediaId;
+  final String name;
+  final int createdAt;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'mediaId': mediaId,
+        'name': name,
+        'createdAt': createdAt,
+      };
+
+  static CustomSticker? fromJson(dynamic raw) {
+    if (raw is! Map<String, dynamic>) return null;
+    final id = (raw['id'] ?? '').toString();
+    final mediaId = (raw['mediaId'] ?? '').toString();
+    if (id.isEmpty || mediaId.isEmpty) return null;
+    return CustomSticker(
+      id: id,
+      mediaId: mediaId,
+      name: (raw['name'] ?? '表情').toString(),
+      createdAt: (raw['createdAt'] as num?)?.toInt() ?? 0,
+    );
+  }
+}

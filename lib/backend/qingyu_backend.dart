@@ -117,5 +117,35 @@ abstract class QingyuBackend {
   /// 群主移出成员或普通成员退群。
   Future<void> removeGroupMember(String roomId, int targetUid);
 
+  /// 设备列表与吊销。
+  Future<List<DeviceInfo>> fetchDevices();
+
+  Future<void> revokeDevice(String deviceId);
+
+  /// 管理员邀请码管理（仅 uid=10001 & role='admin'）。
+  Future<List<InviteCodeItem>> fetchInvites();
+
+  Future<InviteCodeItem> createInvite({int expiresInHours = 72});
+
+  Future<void> deleteInvite(String code);
+
+  /// 管理员 Bot 账号管理（仅 uid=10001 & role='admin'）。
+  Future<List<BotAccount>> fetchBots();
+
+  Future<BotCreatedResult> createBot(String nickname, {String? password});
+
+  Future<BotAccount> updateBotNickname(int botUid, String nickname);
+
+  Future<BotAccount> uploadBotAvatar({
+    required int botUid,
+    required List<int> bytes,
+    required String filename,
+    required String contentType,
+  });
+
+  Future<String> issueBotToken(int botUid, {String? deviceName});
+
+  Future<void> deleteBot(int botUid);
+
   void dispose();
 }

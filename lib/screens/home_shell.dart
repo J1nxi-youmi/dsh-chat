@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../backend/qingyu_backend.dart';
 import '../models/models.dart';
+import '../services/host_local_cache.dart';
 import '../theme/qingyu_theme.dart';
 import '../widgets/profile_dialog.dart';
 import '../widgets/user_avatar.dart';
@@ -37,11 +38,17 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   StreamSubscription<void>? _subscription;
   List<Conversation> _conversations = const <Conversation>[];
+  Set<String> _hiddenRoomIds = <String>{};
+  final Map<String, int> _lastKnownSeq = <String, int>{};
+  final TextEditingController _roomSearchController = TextEditingController();
+  String _roomQuery = '';
   String? _selectedId;
   int _mobileTabIndex = 0;
   int _pendingFriendCount = 0;
   bool _loading = true;
   String? _errorText;
+
+  HostLocalCache get _cache => HostLocalCache(widget.backend.serverInfo.host);
 
   @override
   void initState() {
@@ -53,6 +60,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _loadInitial() async {
+    _hiddenRoomIds = await _cache.loadHiddenRooms();
     try {
       await widget.backend.fetchProfile();
     } catch (_) {}
@@ -66,6 +74,9 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _openRoomById(String roomId) async {
+    if (_hiddenRoomIds.remove(roomId)) {
+      await _cache.saveHiddenRooms(_hiddenRoomIds);
+    }
     await _loadConversations(silent: true);
     if (!mounted) return;
     Conversation? target;
@@ -94,6 +105,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void dispose() {
     _subscription?.cancel();
+    _roomSearchController.dispose();
     super.dispose();
   }
 
@@ -107,12 +119,26 @@ class _HomeShellState extends State<HomeShell> {
     try {
       final list = await widget.backend.fetchConversations();
       if (!mounted) return;
+      bool hiddenChanged = false;
+      for (final item in list) {
+        final prevSeq = _lastKnownSeq[item.id];
+        if (prevSeq != null &&
+            item.lastSeq > prevSeq &&
+            _hiddenRoomIds.remove(item.id)) {
+          hiddenChanged = true;
+        }
+        _lastKnownSeq[item.id] = item.lastSeq;
+      }
+      if (hiddenChanged) {
+        unawaited(_cache.saveHiddenRooms(_hiddenRoomIds));
+      }
+      final visible = list.where((c) => !_hiddenRoomIds.contains(c.id)).toList();
       setState(() {
         _conversations = list;
         _loading = false;
         if (_selectedId == null ||
-            !list.any((item) => item.id == _selectedId)) {
-          _selectedId = list.isNotEmpty ? list.first.id : null;
+            !visible.any((item) => item.id == _selectedId)) {
+          _selectedId = visible.isNotEmpty ? visible.first.id : null;
         }
       });
     } catch (e) {
@@ -327,6 +353,58 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  Future<void> _showRoomMenu(Conversation conv) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (conv.unreadCount > 0)
+              ListTile(
+                leading: const Icon(Icons.mark_chat_read_outlined),
+                title: const Text('标记为已读'),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  await widget.backend.markRoomRead(
+                    conversationId: conv.id,
+                    readSeq: conv.lastSeq,
+                  );
+                  await _loadConversations(silent: true);
+                },
+              ),
+            ListTile(
+              leading: Icon(
+                Icons.delete_outline,
+                color: Theme.of(ctx).colorScheme.error,
+              ),
+              title: Text(
+                '删除会话（仅本机隐藏）',
+                style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+              ),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                setState(() {
+                  _hiddenRoomIds.add(conv.id);
+                  if (_selectedId == conv.id) _selectedId = null;
+                });
+                await _cache.saveHiddenRooms(_hiddenRoomIds);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('已删除会话「${conv.title}」（有新消息时自动恢复）'),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildConversationList({required bool isDesktop}) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -354,109 +432,153 @@ class _HomeShellState extends State<HomeShell> {
         ),
       );
     }
-    if (_conversations.isEmpty) {
-      return RefreshIndicator(
-        onRefresh: _loadConversations,
-        child: ListView(
-          children: [
-            SizedBox(
-              height: 260,
-              child: Center(
-                child: Text(
-                  '暂无会话',
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
+
+    final q = _roomQuery.trim().toLowerCase();
+    final visibleList = _conversations.where((c) {
+      if (_hiddenRoomIds.contains(c.id)) return false;
+      if (q.isEmpty) return true;
+      return c.title.toLowerCase().contains(q) ||
+          c.id.toLowerCase().contains(q);
+    }).toList();
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+          child: TextField(
+            controller: _roomSearchController,
+            onChanged: (v) => setState(() => _roomQuery = v),
+            decoration: InputDecoration(
+              hintText: '搜索会话...',
+              prefixIcon: const Icon(Icons.search, size: 20),
+              suffixIcon: _roomQuery.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () {
+                        _roomSearchController.clear();
+                        setState(() => _roomQuery = '');
+                      },
+                    ),
+              isDense: true,
+              filled: true,
+              fillColor: colors.surfaceContainerHighest,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: BorderSide.none,
               ),
             ),
-          ],
+          ),
         ),
-      );
-    }
-
-    return RefreshIndicator(
-      onRefresh: _loadConversations,
-      child: ListView.separated(
-        itemCount: _conversations.length,
-        separatorBuilder: (_, _) => const Divider(height: 1, indent: 74),
-        itemBuilder: (context, index) {
-          final conv = _conversations[index];
-          final isGroup = conv.type == ConversationType.group;
-          final selected = isDesktop && conv.id == _selectedId;
-          final convAvatar = widget.backend.resolveMediaUrl(conv.avatarUrl);
-
-          return ListTile(
-            selected: selected,
-            selectedTileColor: colors.secondaryContainer.withValues(alpha: 0.45),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: 16,
-              vertical: 6,
-            ),
-            leading: QingyuAvatar(
-              imageUrl: convAvatar,
-              size: 44,
-              isGroup: isGroup,
-            ),
-            title: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    conv.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  _formatTime(conv.lastMessageAt),
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-              ],
-            ),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      conv.lastMessagePreview,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: colors.onSurfaceVariant,
+        Expanded(
+          child: visibleList.isEmpty
+              ? RefreshIndicator(
+                  onRefresh: _loadConversations,
+                  child: ListView(
+                    children: [
+                      SizedBox(
+                        height: 240,
+                        child: Center(
+                          child: Text(
+                            _roomQuery.isEmpty ? '暂无会话' : '没有匹配的会话',
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: colors.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                  if (conv.unreadCount > 0) ...[
-                    const SizedBox(width: 8),
-                    Badge(label: Text('${conv.unreadCount}')),
-                  ],
-                ],
-              ),
-            ),
-            onTap: () {
-              if (isDesktop) {
-                setState(() => _selectedId = conv.id);
-              } else {
-                Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => ChatScreen(
-                      backend: widget.backend,
-                      conversation: conv,
-                    ),
+                )
+              : RefreshIndicator(
+                  onRefresh: _loadConversations,
+                  child: ListView.separated(
+                    itemCount: visibleList.length,
+                    separatorBuilder: (_, _) =>
+                        const Divider(height: 1, indent: 74),
+                    itemBuilder: (context, index) {
+                      final conv = visibleList[index];
+                      final isGroup = conv.type == ConversationType.group;
+                      final selected = isDesktop && conv.id == _selectedId;
+                      final convAvatar =
+                          widget.backend.resolveMediaUrl(conv.avatarUrl);
+
+                      return ListTile(
+                        selected: selected,
+                        selectedTileColor:
+                            colors.secondaryContainer.withValues(alpha: 0.45),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 6,
+                        ),
+                        leading: QingyuAvatar(
+                          imageUrl: convAvatar,
+                          size: 44,
+                          isGroup: isGroup,
+                        ),
+                        title: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                conv.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              _formatTime(conv.lastMessageAt),
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                        subtitle: Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  conv.lastMessagePreview,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                              if (conv.unreadCount > 0) ...[
+                                const SizedBox(width: 8),
+                                Badge(label: Text('${conv.unreadCount}')),
+                              ],
+                            ],
+                          ),
+                        ),
+                        onLongPress: () => _showRoomMenu(conv),
+                        onTap: () {
+                          if (isDesktop) {
+                            setState(() => _selectedId = conv.id);
+                          } else {
+                            Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => ChatScreen(
+                                  backend: widget.backend,
+                                  conversation: conv,
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                      );
+                    },
                   ),
-                );
-              }
-            },
-          );
-        },
-      ),
+                ),
+        ),
+      ],
     );
   }
 }

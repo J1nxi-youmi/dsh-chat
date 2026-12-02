@@ -9,16 +9,25 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../backend/qingyu_backend.dart';
 import '../models/models.dart';
+import '../services/host_local_cache.dart';
 import '../widgets/message_search_dialog.dart';
 import '../widgets/user_avatar.dart';
 
 final RegExp _urlPattern = RegExp(r'https?://[^\s<>"]+', caseSensitive: false);
 final RegExp _quotePrefixPattern = RegExp(r'^> ([^\n]+)\n\n');
 
+const List<String> _commonEmojis = <String>[
+  '😀', '😁', '😂', '🤣', '😊', '😍', '🥰', '😘',
+  '😎', '🤔', '😅', '😭', '😤', '😡', '🥳', '🤩',
+  '👍', '👎', '👏', '🙏', '🤝', '💪', '🎉', '🔥',
+  '❤️', '💚', '✨', '🌟', '🌙', '☕', '🍵', '🐱',
+];
+
 enum _BubbleAction {
   copy,
   reply,
   recall,
+  localDelete,
 }
 
 class ChatScreen extends StatelessWidget {
@@ -69,6 +78,8 @@ class _ChatPaneState extends State<ChatPane> {
   StreamSubscription<void>? _subscription;
   Timer? _highlightTimer;
   List<ChatMessage> _messages = const <ChatMessage>[];
+  Set<String> _hiddenMsgIds = <String>{};
+  List<CustomSticker> _stickers = const <CustomSticker>[];
   final Map<String, String> _transcripts = <String, String>{};
   final Set<String> _transcribingIds = <String>{};
   bool _loading = true;
@@ -76,12 +87,27 @@ class _ChatPaneState extends State<ChatPane> {
   ChatMessage? _replyTarget;
   int? _highlightedSeq;
 
+  HostLocalCache get _cache => HostLocalCache(widget.backend.serverInfo.host);
+
   @override
   void initState() {
     super.initState();
+    _initLocalCache();
     _loadMessages(scrollToBottom: true);
     _subscription = widget.backend.updates.listen((_) {
       _loadMessages(silent: true, scrollToBottom: true);
+    });
+  }
+
+  Future<void> _initLocalCache() async {
+    final hidden = await _cache.loadHiddenMessages();
+    final stickers = await _cache.loadStickers();
+    final transcripts = await _cache.loadTranscripts();
+    if (!mounted) return;
+    setState(() {
+      _hiddenMsgIds = hidden;
+      _stickers = stickers;
+      _transcripts.addAll(transcripts);
     });
   }
 
@@ -268,6 +294,15 @@ class _ChatPaneState extends State<ChatPane> {
                   title: Text('撤回消息'),
                 ),
               ),
+            const PopupMenuItem<_BubbleAction>(
+              value: _BubbleAction.localDelete,
+              child: ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.delete_outline, size: 18),
+                title: Text('仅本地删除'),
+              ),
+            ),
           ],
         );
       }
@@ -296,6 +331,18 @@ class _ChatPaneState extends State<ChatPane> {
                   subtitle: Text('保留 seq #${msg.seq} 撤回占位'),
                   onTap: () => Navigator.of(context).pop(_BubbleAction.recall),
                 ),
+              ListTile(
+                leading: Icon(
+                  Icons.delete_outline,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                title: Text(
+                  '仅本地删除',
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+                onTap: () =>
+                    Navigator.of(context).pop(_BubbleAction.localDelete),
+              ),
               const SizedBox(height: 8),
             ],
           ),
@@ -315,6 +362,13 @@ class _ChatPaneState extends State<ChatPane> {
         setState(() => _replyTarget = msg);
       case _BubbleAction.recall:
         await _recallMessage(msg);
+      case _BubbleAction.localDelete:
+        setState(() => _hiddenMsgIds.add(msg.id));
+        await _cache.saveHiddenMessages(_hiddenMsgIds);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已在本地隐藏该消息')),
+        );
     }
   }
 
@@ -345,26 +399,49 @@ class _ChatPaneState extends State<ChatPane> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
 
+    final visibleMessages =
+        _messages.where((m) => !_hiddenMsgIds.contains(m.id)).toList();
+
     return Column(
       children: [
         AppBar(
           automaticallyImplyLeading: widget.showBackButton,
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(widget.conversation.title),
-              Text(
-                '${widget.conversation.id} · ${_messages.length} 条消息',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: colors.onSurfaceVariant,
+          title: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () {
+              if (widget.conversation.type == ConversationType.group) {
+                _openGroupMembersSheet();
+              } else if (widget.conversation.peerUid != null) {
+                _openUserProfileSheet(
+                  widget.conversation.peerUid!,
+                  fallbackName: widget.conversation.title,
+                  fallbackAvatar: widget.conversation.avatarUrl,
+                );
+              }
+            },
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(widget.conversation.title),
+                Text(
+                  '${widget.conversation.id} · ${visibleMessages.length} 条消息',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           actions: [
+            if (widget.conversation.type == ConversationType.group)
+              IconButton(
+                tooltip: '群成员与拉人',
+                onPressed: _openGroupMembersSheet,
+                icon: const Icon(Icons.groups_outlined),
+              ),
             IconButton(
               tooltip: '搜索聊天记录',
-              onPressed: _messages.isEmpty ? null : _openSearch,
+              onPressed: visibleMessages.isEmpty ? null : _openSearch,
               icon: const Icon(Icons.search_rounded),
             ),
             IconButton(
@@ -378,7 +455,7 @@ class _ChatPaneState extends State<ChatPane> {
         Expanded(
           child: _loading
               ? const Center(child: CircularProgressIndicator())
-              : _messages.isEmpty
+              : visibleMessages.isEmpty
                   ? Center(
                       child: Text(
                         '暂无消息，发一句开始聊天吧',
@@ -393,9 +470,9 @@ class _ChatPaneState extends State<ChatPane> {
                         horizontal: 16,
                         vertical: 12,
                       ),
-                      itemCount: _messages.length,
+                      itemCount: visibleMessages.length,
                       itemBuilder: (context, index) {
-                        final msg = _messages[index];
+                        final msg = visibleMessages[index];
                         final key = _itemKeys.putIfAbsent(
                           msg.seq,
                           GlobalKey.new,
@@ -418,6 +495,11 @@ class _ChatPaneState extends State<ChatPane> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                IconButton(
+                  onPressed: _sending ? null : _openStickerSheet,
+                  icon: const Icon(Icons.emoji_emotions_outlined),
+                  tooltip: '表情与自定义表情包',
+                ),
                 IconButton(
                   onPressed: _sending ? null : _pickAndSendFile,
                   icon: const Icon(Icons.attach_file_rounded),
@@ -516,6 +598,7 @@ class _ChatPaneState extends State<ChatPane> {
       final text = await widget.backend.transcribeMedia(mediaId);
       if (!mounted) return;
       setState(() => _transcripts[mediaId] = text);
+      await _cache.saveTranscripts(_transcripts);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -551,6 +634,388 @@ class _ChatPaneState extends State<ChatPane> {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openUserProfileSheet(
+    int uid, {
+    String? fallbackName,
+    String? fallbackAvatar,
+  }) async {
+    UserProfile? user;
+    try {
+      user = await widget.backend.searchUser(uid);
+    } catch (_) {}
+    if (!mounted) return;
+    final myUid = int.tryParse(widget.backend.currentSession?.uid ?? '') ?? 0;
+    final name = user?.displayName ?? fallbackName ?? 'UID $uid';
+    final avatar = user?.avatarUrl ?? fallbackAvatar;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  QingyuAvatar(
+                    imageUrl: widget.backend.resolveMediaUrl(avatar),
+                    size: 56,
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          name,
+                          style: Theme.of(ctx)
+                              .textTheme
+                              .titleLarge
+                              ?.copyWith(fontWeight: FontWeight.w700),
+                        ),
+                        Text('UID: $uid · ${user?.role ?? 'member'}'),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (user?.createdAt != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  '注册时间：${user!.createdAt!.toLocal()}',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+              ],
+              if (uid != myUid &&
+                  user != null &&
+                  user.role != 'bot' &&
+                  user.friendshipStatus != 'accepted') ...[
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () async {
+                    try {
+                      await widget.backend.sendFriendRequest(uid);
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('好友申请已发送')),
+                      );
+                    } catch (e) {
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            e.toString().replaceFirst('Exception: ', ''),
+                          ),
+                        ),
+                      );
+                    }
+                  },
+                  icon: const Icon(Icons.person_add_outlined),
+                  label: const Text('加好友'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openGroupMembersSheet() async {
+    List<RoomMember> members = const <RoomMember>[];
+    bool initialized = false;
+    final addCtrl = TextEditingController();
+    final myUid = int.tryParse(widget.backend.currentSession?.uid ?? '') ?? 0;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          if (!initialized) {
+            initialized = true;
+            widget.backend.fetchRoomMembers(widget.conversation.id).then((list) {
+              if (ctx.mounted) setLocal(() => members = list);
+            }).catchError((_) {});
+          }
+          String myRole = widget.conversation.myRole;
+          for (final m in members) {
+            if (m.uid == myUid) myRole = m.role;
+          }
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                8,
+                20,
+                20 + MediaQuery.of(ctx).viewInsets.bottom,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '${widget.conversation.title} · 群成员（${members.length}）',
+                    style: Theme.of(ctx)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 10),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 240),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: members.length,
+                      itemBuilder: (_, idx) {
+                        final m = members[idx];
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: QingyuAvatar(
+                            imageUrl:
+                                widget.backend.resolveMediaUrl(m.avatarUrl),
+                            size: 34,
+                          ),
+                          title: Text('${m.nickname} (${m.role})'),
+                          subtitle: Text('UID: ${m.uid}'),
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            _openUserProfileSheet(
+                              m.uid,
+                              fallbackName: m.nickname,
+                              fallbackAvatar: m.avatarUrl,
+                            );
+                          },
+                          trailing: (myRole == 'owner' || myRole == 'admin') &&
+                                  m.uid != myUid &&
+                                  m.role != 'owner'
+                              ? TextButton(
+                                  onPressed: () async {
+                                    try {
+                                      await widget.backend.removeGroupMember(
+                                          widget.conversation.id, m.uid);
+                                      final updated = await widget.backend
+                                          .fetchRoomMembers(
+                                              widget.conversation.id);
+                                      if (ctx.mounted) {
+                                        setLocal(() => members = updated);
+                                      }
+                                    } catch (_) {}
+                                  },
+                                  child: const Text('移出'),
+                                )
+                              : null,
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: addCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: '输入 UID 添加成员进群',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: () async {
+                          final uid = int.tryParse(addCtrl.text.trim());
+                          if (uid == null || uid <= 0) return;
+                          try {
+                            final updated = await widget.backend
+                                .addGroupMembers(
+                                    widget.conversation.id, <int>[uid]);
+                            addCtrl.clear();
+                            if (ctx.mounted) setLocal(() => members = updated);
+                          } catch (_) {}
+                        },
+                        child: const Text('添加'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    addCtrl.dispose();
+  }
+
+  Future<void> _openStickerSheet() async {
+    int tab = 0;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => SafeArea(
+          child: SizedBox(
+            height: 320,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      ChoiceChip(
+                        label: const Text('常用 Emoji'),
+                        selected: tab == 0,
+                        onSelected: (_) => setLocal(() => tab = 0),
+                      ),
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        label: Text('我的表情 (${_stickers.length})'),
+                        selected: tab == 1,
+                        onSelected: (_) => setLocal(() => tab = 1),
+                      ),
+                      const Spacer(),
+                      if (tab == 1)
+                        TextButton.icon(
+                          onPressed: () async {
+                            final files = await FilePicker.pickFiles(
+                              type: FileType.image,
+                            );
+                            if (files.isEmpty) return;
+                            final f = files.first;
+                            final path = f.path;
+                            if (path == null || path.isEmpty) return;
+                            final bytes = await File(path).readAsBytes();
+                            if (bytes.isEmpty || bytes.length > 5 * 1024 * 1024) {
+                              return;
+                            }
+                            final lower = f.name.toLowerCase();
+                            final ct = lower.endsWith('.png')
+                                ? 'image/png'
+                                : lower.endsWith('.webp')
+                                    ? 'image/webp'
+                                    : 'image/jpeg';
+                            try {
+                              final att = await widget.backend.uploadMedia(
+                                bytes: bytes,
+                                filename: f.name,
+                                kind: 'image',
+                                contentType: ct,
+                              );
+                              final item = CustomSticker(
+                                id: '${DateTime.now().millisecondsSinceEpoch}',
+                                mediaId: att.id,
+                                name: f.name,
+                                createdAt:
+                                    DateTime.now().millisecondsSinceEpoch,
+                              );
+                              final next = <CustomSticker>[item, ..._stickers];
+                              if (mounted) setState(() => _stickers = next);
+                              if (ctx.mounted) setLocal(() {});
+                              await _cache.saveStickers(next);
+                            } catch (_) {}
+                          },
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text('添加'),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Expanded(
+                  child: tab == 0
+                      ? GridView.builder(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 8,
+                            mainAxisSpacing: 4,
+                            crossAxisSpacing: 4,
+                          ),
+                          itemCount: _commonEmojis.length,
+                          itemBuilder: (_, idx) {
+                            final e = _commonEmojis[idx];
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: () {
+                                _inputController.text =
+                                    '${_inputController.text}$e';
+                                _inputController.selection =
+                                    TextSelection.fromPosition(
+                                  TextPosition(
+                                    offset: _inputController.text.length,
+                                  ),
+                                );
+                              },
+                              child: Center(
+                                child: Text(e, style: const TextStyle(fontSize: 22)),
+                              ),
+                            );
+                          },
+                        )
+                      : _stickers.isEmpty
+                          ? const Center(child: Text('暂无自定义表情，点右上角「添加」上传图片'))
+                          : GridView.builder(
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              gridDelegate:
+                                  const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 4,
+                                mainAxisSpacing: 8,
+                                crossAxisSpacing: 8,
+                              ),
+                              itemCount: _stickers.length,
+                              itemBuilder: (_, idx) {
+                                final s = _stickers[idx];
+                                final url = widget.backend
+                                    .resolveProtectedMediaUrl(s.mediaId);
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () async {
+                                    Navigator.of(ctx).pop();
+                                    await widget.backend.sendMessage(
+                                      conversationId: widget.conversation.id,
+                                      content: '',
+                                      attachments: <MessageAttachment>[
+                                        MessageAttachment(
+                                          id: s.mediaId,
+                                          kind: 'image',
+                                          name: s.name,
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                  onLongPress: () async {
+                                    final next = _stickers
+                                        .where((item) => item.id != s.id)
+                                        .toList();
+                                    if (mounted) setState(() => _stickers = next);
+                                    if (ctx.mounted) setLocal(() {});
+                                    await _cache.saveStickers(next);
+                                  },
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(10),
+                                    child: Image.network(url, fit: BoxFit.cover),
+                                  ),
+                                );
+                              },
+                            ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -643,9 +1108,19 @@ class _ChatPaneState extends State<ChatPane> {
         ? (widget.backend.currentProfile?.displayName ?? msg.senderName)
         : msg.senderName;
 
+    final senderUidInt = int.tryParse(msg.senderId);
     final avatar = Padding(
       padding: const EdgeInsets.only(top: 18),
-      child: QingyuAvatar(imageUrl: avatarUrl, size: 34),
+      child: GestureDetector(
+        onTap: senderUidInt == null
+            ? null
+            : () => _openUserProfileSheet(
+                  senderUidInt,
+                  fallbackName: senderLabel,
+                  fallbackAvatar: msg.senderAvatarUrl,
+                ),
+        child: QingyuAvatar(imageUrl: avatarUrl, size: 34),
+      ),
     );
 
     return Padding(

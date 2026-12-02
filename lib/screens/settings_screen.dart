@@ -7,6 +7,7 @@ import '../theme/qingyu_theme.dart';
 import '../widgets/change_password_dialog.dart';
 import '../widgets/profile_dialog.dart';
 import '../widgets/user_avatar.dart';
+import 'admin_manage_screens.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -131,6 +132,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       profile?.avatarUrl ?? session?.avatarUrl,
     );
 
+    final isAdmin =
+        (profile?.uid ?? session?.uid) == '10001' && profile?.role == 'admin';
+
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
       body: Align(
@@ -170,7 +174,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       leading: const Icon(Icons.dns_outlined),
                       title: const Text('当前服务器'),
                       subtitle: Text(
-                        '${serverInfo.name}（${serverInfo.host} · 协议 v${serverInfo.protocolVersion}）',
+                        '${serverInfo.name}（协议 ${serverInfo.protocolVersion}）',
                       ),
                     ),
                     const Divider(height: 1),
@@ -181,9 +185,64 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: _openChangePasswordDialog,
                     ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.devices_rounded),
+                      title: const Text('登录设备管理'),
+                      subtitle: const Text('查看已登录设备或单独吊销'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) =>
+                                DevicesManageScreen(backend: widget.backend),
+                          ),
+                        );
+                      },
+                    ),
                   ],
                 ),
               ),
+              if (isAdmin) ...[
+                const SizedBox(height: 14),
+                Card(
+                  elevation: 0,
+                  color: colors.surfaceContainerLow,
+                  child: Column(
+                    children: [
+                      ListTile(
+                        leading: const Icon(Icons.vpn_key_outlined),
+                        title: const Text('邀请码管理'),
+                        subtitle: const Text('生成、复制与作废注册邀请码'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  InvitesManageScreen(backend: widget.backend),
+                            ),
+                          );
+                        },
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: const Icon(Icons.smart_toy_outlined),
+                        title: const Text('Bot 账号管理'),
+                        subtitle: const Text('创建 Bot、改名、换头像与签发 Token'),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () {
+                          Navigator.of(context).push(
+                            MaterialPageRoute<void>(
+                              builder: (_) =>
+                                  BotsManageScreen(backend: widget.backend),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
               Card(
                 elevation: 0,
@@ -202,9 +261,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     const Divider(height: 1),
                     ListTile(
-                      leading: const Icon(Icons.info_outline_rounded),
-                      title: const Text('应用版本'),
-                      subtitle: Text('青屿 v${widget.appVersion}'),
+                      leading: const Icon(Icons.system_update_outlined),
+                      title: const Text('关于与更新'),
+                      subtitle: Text('青屿 v${widget.appVersion} · 点击检查新版'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: () {
+                        Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => AppUpdateScreen(
+                              currentVersion: widget.appVersion,
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ],
                 ),

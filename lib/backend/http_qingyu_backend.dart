@@ -990,6 +990,232 @@ class HttpQingyuBackend implements QingyuBackend {
     _notify();
   }
 
+  // ---- 设备管理 ----
+
+  @override
+  Future<List<DeviceInfo>> fetchDevices() async {
+    final resp = await _client
+        .get(_endpoint('/api/devices'), headers: _headers())
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '获取设备列表失败'));
+    }
+    final data =
+        jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    final raw = data['items'] is List ? data['items'] as List : const <dynamic>[];
+    return raw.whereType<Map<String, dynamic>>().map((d) {
+      return DeviceInfo(
+        id: (d['id'] ?? '').toString(),
+        platform: (d['platform'] ?? '').toString(),
+        deviceName: (d['device_name'] ?? '未知设备').toString(),
+        lastSeenAt: _parseTimestamp(d['last_seen_at']),
+        current: d['current'] == true,
+      );
+    }).toList();
+  }
+
+  @override
+  Future<void> revokeDevice(String deviceId) async {
+    final resp = await _client
+        .delete(
+          _endpoint('/api/devices/${Uri.encodeComponent(deviceId)}'),
+          headers: _headers(),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '吊销设备失败'));
+    }
+  }
+
+  // ---- 管理员邀请码 ----
+
+  @override
+  Future<List<InviteCodeItem>> fetchInvites() async {
+    final resp = await _client
+        .get(_endpoint('/api/admin/invites'), headers: _headers())
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '获取邀请码失败'));
+    }
+    final data =
+        jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    final raw = data['items'] is List ? data['items'] as List : const <dynamic>[];
+    return raw.whereType<Map<String, dynamic>>().map((inv) {
+      return InviteCodeItem(
+        code: (inv['code'] ?? '').toString(),
+        status: (inv['status'] ?? '').toString(),
+        expiresAt: _parseTimestamp(inv['expires_at']),
+        usedBy: (inv['used_by'] as num?)?.toInt(),
+      );
+    }).toList();
+  }
+
+  @override
+  Future<InviteCodeItem> createInvite({int expiresInHours = 72}) async {
+    final resp = await _client
+        .post(
+          _endpoint('/api/admin/invites'),
+          headers: _headers(),
+          body: jsonEncode(<String, dynamic>{'expires_in_hours': expiresInHours}),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200 && resp.statusCode != 201) {
+      throw Exception(_extractError(resp, '生成邀请码失败'));
+    }
+    final data =
+        jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    return InviteCodeItem(
+      code: (data['code'] ?? '').toString(),
+      status: 'active',
+      expiresAt: _parseTimestamp(data['expires_at']),
+      usedBy: (data['used_by'] as num?)?.toInt(),
+    );
+  }
+
+  @override
+  Future<void> deleteInvite(String code) async {
+    final resp = await _client
+        .delete(
+          _endpoint('/api/admin/invites/${Uri.encodeComponent(code)}'),
+          headers: _headers(),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '作废邀请码失败'));
+    }
+  }
+
+  // ---- 管理员 Bot 管理 ----
+
+  BotAccount _parseBot(Map<String, dynamic> raw) {
+    final av = raw['avatar_url']?.toString().trim();
+    return BotAccount(
+      uid: (raw['uid'] as num?)?.toInt() ?? 0,
+      nickname: (raw['nickname'] ?? raw['uid'] ?? '').toString(),
+      avatarUrl: (av == null || av.isEmpty) ? null : av,
+      deviceCount: (raw['device_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  @override
+  Future<List<BotAccount>> fetchBots() async {
+    final resp = await _client
+        .get(_endpoint('/api/admin/bots'), headers: _headers())
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '获取 Bot 列表失败'));
+    }
+    final data =
+        jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    final raw = data['items'] is List ? data['items'] as List : const <dynamic>[];
+    return raw.whereType<Map<String, dynamic>>().map(_parseBot).toList();
+  }
+
+  @override
+  Future<BotCreatedResult> createBot(String nickname, {String? password}) async {
+    final resp = await _client
+        .post(
+          _endpoint('/api/admin/bots'),
+          headers: _headers(),
+          body: jsonEncode(<String, dynamic>{
+            'nickname': nickname.trim(),
+            if (password != null && password.trim().isNotEmpty)
+              'password': password.trim(),
+          }),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200 && resp.statusCode != 201) {
+      throw Exception(_extractError(resp, '创建 Bot 失败'));
+    }
+    final data =
+        jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    final botMap = data['bot'] is Map<String, dynamic>
+        ? data['bot'] as Map<String, dynamic>
+        : <String, dynamic>{};
+    return BotCreatedResult(
+      bot: _parseBot(botMap),
+      token: (data['token'] ?? '').toString(),
+      password: data['password']?.toString(),
+    );
+  }
+
+  @override
+  Future<BotAccount> updateBotNickname(int botUid, String nickname) async {
+    final resp = await _client
+        .patch(
+          _endpoint('/api/admin/bots/$botUid'),
+          headers: _headers(),
+          body: jsonEncode(<String, dynamic>{'nickname': nickname.trim()}),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '修改 Bot 昵称失败'));
+    }
+    final data =
+        jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    final botMap = data['bot'] is Map<String, dynamic>
+        ? data['bot'] as Map<String, dynamic>
+        : <String, dynamic>{};
+    return _parseBot(botMap);
+  }
+
+  @override
+  Future<BotAccount> uploadBotAvatar({
+    required int botUid,
+    required List<int> bytes,
+    required String filename,
+    required String contentType,
+  }) async {
+    final headers = _headers(contentType: contentType)
+      ..['X-Filename'] = Uri.encodeComponent(filename);
+    final resp = await _client
+        .post(
+          _endpoint('/api/admin/bots/$botUid/avatar'),
+          headers: headers,
+          body: bytes,
+        )
+        .timeout(const Duration(seconds: 20));
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '上传 Bot 头像失败'));
+    }
+    final data =
+        jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    final botMap = data['bot'] is Map<String, dynamic>
+        ? data['bot'] as Map<String, dynamic>
+        : <String, dynamic>{};
+    return _parseBot(botMap);
+  }
+
+  @override
+  Future<String> issueBotToken(int botUid, {String? deviceName}) async {
+    final resp = await _client
+        .post(
+          _endpoint('/api/admin/bots/$botUid/token'),
+          headers: _headers(),
+          body: jsonEncode(<String, dynamic>{
+            if (deviceName != null && deviceName.trim().isNotEmpty)
+              'device_name': deviceName.trim(),
+          }),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200 && resp.statusCode != 201) {
+      throw Exception(_extractError(resp, '签发 Bot Token 失败'));
+    }
+    final data =
+        jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    return (data['token'] ?? '').toString();
+  }
+
+  @override
+  Future<void> deleteBot(int botUid) async {
+    final resp = await _client
+        .delete(_endpoint('/api/admin/bots/$botUid'), headers: _headers())
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '删除 Bot 失败'));
+    }
+  }
+
   void _notify() {
     if (!_updatesController.isClosed) {
       _updatesController.add(null);

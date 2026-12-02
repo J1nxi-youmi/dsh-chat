@@ -1,5 +1,5 @@
 name: dsh_chat
-description: 青屿——连接任意一台 DSH 的聊天客户端（文字 / 图片 / 链接 / 语音 / 文件）
+description: 青屿（Qingyu IM）——连接自托管青屿服务器的聊天客户端
 publish_to: "none"
 version: 1.2.2+122
 
@@ -12,45 +12,23 @@ dependencies:
     sdk: flutter
   http: ^1.2.2
   shared_preferences: ^2.3.2
-  # 13.x 是联邦插件：Android 端用 flutter.compileSdkVersion 编译，
-  # 不再像 8.x 那样硬编码 compileSdk 34，AAR 校验才能过。
-  file_picker: ^13.3.3
-  record: ^7.1.2
-  # 和 just_audio_windows 0.2.3 配套的是 0.10.x 的方法通道协议
-  just_audio: ^0.10.6
-  just_audio_windows: ^0.2.3
-  path_provider: ^2.1.4
   url_launcher: ^6.3.1
-  intl: ^0.19.0
-  # Windows 的系统通知（Android 的通知走原生通道，不用这个包）
-  local_notifier: ^0.1.6
-  # 桌面窗口初始大小 / 最小尺寸
-  window_manager: 0.5.1
-  # 桌面端：拖文件进聊天框、Ctrl+V 粘贴图片
-  desktop_drop: ^0.8.0
-  pasteboard: ^0.6.0
-  # Android：下载完 APK 后调起系统安装器
-  open_filex: ^4.6.0
-  # 消息列表懒加载 + 按索引定位（搜索跳转）
-  scrollable_positioned_list: ^0.3.8
+  window_manager: ^0.5.1
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^4.0.0
-  # CI 里生成 Android/Windows 图标
   flutter_launcher_icons: ^0.14.1
 
 flutter:
   uses-material-design: true
   assets:
+    - assets/app_icon.png
     - assets/avatar.png
   fonts:
-    # 只在 Windows 上用：Flutter 在 Windows 下只有灰度抗锯齿，系统雅黑的笔画太细，
-    # 96 DPI 下一个横画只有 1.4 个像素。换成思源黑体（Noto Sans SC）Medium，
-    # 笔画粗一档，小字号才不发虚。Android 的像素密度够，保持系统字体不动。
+    # 仅在 Windows 上使用思源黑体 Medium，解决 96 DPI 灰度抗锯齿发虚问题；Android 保持系统字体。
     - family: NotoSansSC
       fonts:
         - asset: assets/fonts/NotoSansSC-Medium.otf
           weight: 400
-

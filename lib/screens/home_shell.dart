@@ -1,0 +1,344 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../backend/qingyu_backend.dart';
+import '../models/models.dart';
+import '../theme/qingyu_theme.dart';
+import 'chat_screen.dart';
+import 'settings_screen.dart';
+
+/// 响应式主界面：宽屏（桌面端）双栏布局，窄屏（移动端）单栏会话列表 + 聊天页。
+class HomeShell extends StatefulWidget {
+  const HomeShell({
+    super.key,
+    required this.backend,
+    required this.appVersion,
+    required this.themeController,
+    required this.onSwitchServer,
+    required this.onLogout,
+  });
+
+  final QingyuBackend backend;
+  final String appVersion;
+  final ThemeModeController themeController;
+  final VoidCallback onSwitchServer;
+  final Future<void> Function() onLogout;
+
+  @override
+  State<HomeShell> createState() => _HomeShellState();
+}
+
+class _HomeShellState extends State<HomeShell> {
+  StreamSubscription<void>? _subscription;
+  List<Conversation> _conversations = const <Conversation>[];
+  String? _selectedId;
+  bool _loading = true;
+  String? _errorText;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadConversations();
+    _subscription = widget.backend.updates.listen((_) {
+      _loadConversations(silent: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadConversations({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _errorText = null;
+      });
+    }
+    try {
+      final list = await widget.backend.fetchConversations();
+      if (!mounted) return;
+      setState(() {
+        _conversations = list;
+        _loading = false;
+        if (_selectedId == null ||
+            !list.any((item) => item.id == _selectedId)) {
+          _selectedId = list.isNotEmpty ? list.first.id : null;
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _errorText = e.toString().replaceFirst('Exception: ', '');
+        _loading = false;
+      });
+    }
+  }
+
+  void _openSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SettingsScreen(
+          serverInfo: widget.backend.serverInfo,
+          session: widget.backend.currentSession,
+          appVersion: widget.appVersion,
+          themeController: widget.themeController,
+          onSwitchServer: widget.onSwitchServer,
+          onLogout: widget.onLogout,
+        ),
+      ),
+    );
+  }
+
+  String _formatTime(DateTime dt) {
+    final h = dt.hour.toString().padLeft(2, '0');
+    final m = dt.minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  Conversation? get _selectedConversation {
+    if (_selectedId == null) return null;
+    for (final conv in _conversations) {
+      if (conv.id == _selectedId) return conv;
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final isDesktop = constraints.maxWidth >= 760;
+        if (!isDesktop) {
+          return Scaffold(
+            appBar: _buildAppBar(context),
+            body: _buildConversationList(isDesktop: false),
+          );
+        }
+
+        final selected = _selectedConversation;
+        return Scaffold(
+          body: Row(
+            children: [
+              SizedBox(
+                width: 310,
+                child: Column(
+                  children: [
+                    _buildAppBar(context),
+                    const Divider(height: 1),
+                    Expanded(child: _buildConversationList(isDesktop: true)),
+                  ],
+                ),
+              ),
+              const VerticalDivider(width: 1),
+              Expanded(
+                child: selected == null
+                    ? Center(
+                        child: Text(
+                          '选择一个会话开始聊天',
+                          style:
+                              Theme.of(context).textTheme.bodyMedium?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                  ),
+                        ),
+                      )
+                    : ChatPane(
+                        key: ValueKey<String>(selected.id),
+                        backend: widget.backend,
+                        conversation: selected,
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  PreferredSizeWidget _buildAppBar(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final server = widget.backend.serverInfo;
+    final uid = widget.backend.currentSession?.uid ?? '';
+
+    return AppBar(
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('青屿'),
+          Text(
+            uid.isEmpty ? server.name : '${server.name} · UID $uid',
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: colors.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        IconButton(
+          tooltip: '设置',
+          onPressed: _openSettings,
+          icon: const Icon(Icons.settings_outlined),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildConversationList({required bool isDesktop}) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_errorText != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.error_outline_rounded, size: 40, color: colors.error),
+              const SizedBox(height: 12),
+              Text(_errorText!, textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              FilledButton.tonal(
+                onPressed: _loadConversations,
+                child: const Text('重试'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_conversations.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _loadConversations,
+        child: ListView(
+          children: [
+            SizedBox(
+              height: 260,
+              child: Center(
+                child: Text(
+                  '暂无会话',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _loadConversations,
+      child: ListView.separated(
+        itemCount: _conversations.length,
+        separatorBuilder: (_, _) => const Divider(height: 1, indent: 74),
+        itemBuilder: (context, index) {
+          final conv = _conversations[index];
+          final isGroup = conv.type == ConversationType.group;
+          final selected = isDesktop && conv.id == _selectedId;
+
+          return ListTile(
+            selected: selected,
+            selectedTileColor: colors.secondaryContainer.withValues(alpha: 0.45),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 6,
+            ),
+            leading: _buildAvatar(colors, isGroup),
+            title: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    conv.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  _formatTime(conv.lastMessageAt),
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      conv.lastMessagePreview,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  if (conv.unreadCount > 0) ...[
+                    const SizedBox(width: 8),
+                    Badge(label: Text('${conv.unreadCount}')),
+                  ],
+                ],
+              ),
+            ),
+            onTap: () {
+              if (isDesktop) {
+                setState(() => _selectedId = conv.id);
+              } else {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => ChatScreen(
+                      backend: widget.backend,
+                      conversation: conv,
+                    ),
+                  ),
+                );
+              }
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildAvatar(ColorScheme colors, bool isGroup) {
+    if (isGroup) {
+      return CircleAvatar(
+        radius: 22,
+        backgroundColor: colors.tertiaryContainer,
+        foregroundColor: colors.onTertiaryContainer,
+        child: const Icon(Icons.groups_rounded),
+      );
+    }
+    return ClipOval(
+      child: Image.asset(
+        'assets/avatar.png',
+        width: 44,
+        height: 44,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => CircleAvatar(
+          radius: 22,
+          backgroundColor: colors.primaryContainer,
+          foregroundColor: colors.onPrimaryContainer,
+          child: const Icon(Icons.person_rounded),
+        ),
+      ),
+    );
+  }
+}

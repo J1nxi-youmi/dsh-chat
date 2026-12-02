@@ -1,26 +1,35 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
-import 'src/core/api.dart';
-import 'src/core/notify.dart';
-import 'src/core/profile.dart';
-import 'src/core/session.dart';
-import 'src/core/theme.dart';
-import 'src/shell/connect_screen.dart';
-import 'src/shell/conversations_screen.dart';
-import 'src/shell/desktop_home.dart';
+import 'backend/http_qingyu_backend.dart';
+import 'backend/qingyu_backend.dart';
+import 'models/models.dart';
+import 'screens/handshake_screen.dart';
+import 'screens/home_shell.dart';
+import 'screens/login_screen.dart';
+import 'services/host_storage.dart';
+import 'theme/qingyu_theme.dart';
+
+const String kDefaultServerUrl = String.fromEnvironment(
+  'SERVER_URL',
+  defaultValue: '',
+);
+
+const String kAppVersion = String.fromEnvironment(
+  'APP_VERSION',
+  defaultValue: '1.2.2',
+);
 
 bool get _isDesktopPlatform =>
-    Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+    !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (_isDesktopPlatform) {
     await windowManager.ensureInitialized();
-    // 初始窗口按 QQ 的大小来：够放下三栏，又不会一开就糊满屏幕。
     const options = WindowOptions(
       size: Size(980, 660),
       minimumSize: Size(780, 560),
@@ -33,82 +42,131 @@ Future<void> main() async {
       await windowManager.focus();
     });
   }
-  // Windows 的系统通知、Android 的前台服务都在这里初始化。
-  await Notifier.setup();
-  // 先把「我的资料」读出来（昵称 + 自定义头像）。
-  await AppProfile.instance.load();
-  runApp(const ChatApp());
+
+  final storage = HostAuthStorage();
+  final themeController = ThemeModeController(storage);
+  await themeController.load();
+
+  runApp(
+    QingyuApp(
+      storage: storage,
+      themeController: themeController,
+    ),
+  );
 }
 
-class ChatApp extends StatelessWidget {
-  const ChatApp({super.key});
+class QingyuApp extends StatelessWidget {
+  const QingyuApp({
+    super.key,
+    required this.storage,
+    required this.themeController,
+  });
+
+  final HostAuthStorage storage;
+  final ThemeModeController themeController;
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: '青屿',
-      debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
-      home: const _Boot(),
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: themeController,
+      builder: (context, mode, _) => MaterialApp(
+        title: '青屿',
+        debugShowCheckedModeBanner: false,
+        themeMode: mode,
+        theme: QingyuTheme.light(),
+        darkTheme: QingyuTheme.dark(),
+        home: _QingyuRootShell(
+          storage: storage,
+          themeController: themeController,
+        ),
+      ),
     );
   }
 }
 
-/// 读上次的连接信息：有就直接进列表，没有就去填。
-class _Boot extends StatefulWidget {
-  const _Boot();
-
-  @override
-  State<_Boot> createState() => _BootState();
+enum _AppStage {
+  handshake,
+  login,
+  home,
 }
 
-class _BootState extends State<_Boot> {
-  final _prefs = SharedPreferences.getInstance();
-  bool _attached = false;
+class _QingyuRootShell extends StatefulWidget {
+  const _QingyuRootShell({
+    required this.storage,
+    required this.themeController,
+  });
+
+  final HostAuthStorage storage;
+  final ThemeModeController themeController;
+
+  @override
+  State<_QingyuRootShell> createState() => _QingyuRootShellState();
+}
+
+class _QingyuRootShellState extends State<_QingyuRootShell> {
+  _AppStage _stage = _AppStage.handshake;
+  QingyuBackend? _backend;
 
   @override
   void dispose() {
-    Session.dispose();
+    _backend?.dispose();
     super.dispose();
+  }
+
+  void _replaceBackend(QingyuBackend? next) {
+    _backend?.dispose();
+    _backend = next;
+  }
+
+  void _handleHandshakeSuccess(ServerInfo serverInfo) {
+    final backend = HttpQingyuBackend(serverInfo: serverInfo);
+    setState(() {
+      _replaceBackend(backend);
+      _stage = _AppStage.login;
+    });
+  }
+
+  void _handleLoginSuccess(AuthSession session) {
+    setState(() => _stage = _AppStage.home);
+  }
+
+  void _handleSwitchServer() {
+    setState(() {
+      _replaceBackend(null);
+      _stage = _AppStage.handshake;
+    });
+  }
+
+  Future<void> _handleLogout() async {
+    final backend = _backend;
+    if (backend == null) return;
+    await backend.logout();
+    await widget.storage.clearAuth(backend.serverInfo.host);
+    if (!mounted) return;
+    setState(() => _stage = _AppStage.login);
   }
 
   @override
   Widget build(BuildContext context) {
-    return FutureBuilder<SharedPreferences>(
-      future: _prefs,
-      builder: (context, snapshot) {
-        if (!snapshot.hasData) {
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
-          );
-        }
-        final prefs = snapshot.data!;
-        final server = prefs.getString('server') ?? '';
-        final token = prefs.getString('token') ?? '';
-        if (server.isEmpty || token.isEmpty) {
-          return const ConnectScreen();
-        }
-        if (!_attached) {
-          _attached = true;
-          Session.attach(ChatApi(baseUrl: server, token: token));
-        }
-        // Windows / macOS / Linux 走三栏桌面布局，手机走原来的列表+聊天页。
-        if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
-          return DesktopHome(api: Session.api!, server: server, token: token);
-        }
-        return ConversationsScreen(
-          api: Session.api!,
-          server: server,
-          token: token,
-        );
-      },
-    );
+    return switch (_stage) {
+      _AppStage.handshake => HandshakeScreen(
+          defaultServerUrl: kDefaultServerUrl,
+          storage: widget.storage,
+          onHandshakeSuccess: _handleHandshakeSuccess,
+        ),
+      _AppStage.login => LoginScreen(
+          backend: _backend!,
+          storage: widget.storage,
+          onLoginSuccess: _handleLoginSuccess,
+          onSwitchServer: _handleSwitchServer,
+        ),
+      _AppStage.home => HomeShell(
+          backend: _backend!,
+          appVersion: kAppVersion,
+          themeController: widget.themeController,
+          onSwitchServer: _handleSwitchServer,
+          onLogout: _handleLogout,
+        ),
+    };
   }
-}
-
-/// 断开重连时回填的表单数据。
-class Connection {
-  const Connection({required this.server, required this.token});
-  final String server;
-  final String token;
 }

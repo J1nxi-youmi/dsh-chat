@@ -4,6 +4,15 @@ App 每个版本改了什么。最新构建的 tag 是 `latest-build`，会自�
 
 插件（`plugin/`）单独发版，版本号在 `plugin/package.json`，改动记在 [plugin/CHANGELOG.md](plugin/CHANGELOG.md)。
 
+## 青屿 v2.3（2026-12-02）
+
+- **Windows 客户端切换为 Electron 桌面端（`clients/electron/`）**，全面对接青屿 v2.3 服务端接口：
+  - 首屏输入服务器域名自动补全 `https://`，执行 `GET /api/handshake` 握手校验（同源校验、`proto` 版本校验及三类清晰错误提示），按域名隔离本地持久化缓存
+  - 完整支持 UID + 密码登录、邀请码注册、切换服务器、修改昵称/密码、上传头像、设备列表与吊销、管理员 `10001` 邀请码管理
+  - 双栏聊天界面支持 `/api/rooms` 会话列表、`/ws` 实时收发与断线重连、0ms 本地缓存首屏 + `since_seq` 增量补齐、`@tanstack/react-virtual` 虚拟列表、引用回复、消息撤回、已读同步、图片/文件上传（支持 `Ctrl + V` 粘贴图片）、好友搜索审批与建群
+  - 采用 Windows 原生次像素字体渲染（`Microsoft YaHei UI`）并跟随系统深浅色，窗口未聚焦时触发系统原生通知（点击直达对应会话）
+- **CI 工作流拆分升级**：拆分为独立的 Android（Flutter）与 Windows（Electron + Inno Setup）可复用工作流，双端构建全部成功后统一发布 `latest-build` Release
+
 ## 青屿（2026-11-14）
 
 - 字号全部取整：`12.5 / 10.5 / 9.5 / 8.5` 这类半像素字号在 Windows 上会被抗锯齿糊掉，看起来像「字变形」；现在统一落在整像素上

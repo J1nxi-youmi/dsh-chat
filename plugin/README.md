@@ -17,7 +17,7 @@
 
 | 配置项 | 说明 |
 |---|---|
-| `qingyuServerUrl` | 青屿服务端地址，例如 `https://qy.j1nxidsh.top` |
+| `qingyuServerUrl` | 青屿服务端地址，例如 `https://qy.example.com` |
 | `qingyuBotToken` | 青屿 Bot Token（也可留空改为设置环境变量 `QINGYU_BOT_TOKEN`） |
 | `qingyuWhitelist` | 白名单 UID，逗号分隔（默认 `10001`） |
 | `qingyuGroupReplyMode` | 群聊触发策略：`mention`（提及昵称或 `@UID` 时回复）/ `all`（全部回复） |

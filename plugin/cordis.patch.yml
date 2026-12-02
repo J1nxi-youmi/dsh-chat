@@ -8,7 +8,7 @@
     - id: chat
       name: 'dsh-plugin-chat'
       config:
-        qingyuServerUrl: 'https://qy.j1nxidsh.top'
+        qingyuServerUrl: 'https://qy.example.com'
         qingyuBotToken: ''
         qingyuWhitelist: '10001'
         qingyuGroupReplyMode: mention

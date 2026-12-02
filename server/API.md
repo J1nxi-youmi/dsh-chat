@@ -18,8 +18,8 @@
   "server_name": "青屿",
   "proto": 1,
   "min_client": 1,
-  "api": "https://qy.j1nxidsh.top",
-  "ws": "wss://qy.j1nxidsh.top/ws",
+  "api": "https://qy.example.com",
+  "ws": "wss://qy.example.com/ws",
   "register": "invite"
 }
 ```

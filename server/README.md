@@ -8,7 +8,7 @@
 cd server
 npm install
 cp .env.example .env
-# 编辑 .env，设置 PUBLIC_URL=https://qy.j1nxidsh.top
+# 编辑 .env，设置 PUBLIC_URL=https://qy.example.com
 npm start
 ```
 

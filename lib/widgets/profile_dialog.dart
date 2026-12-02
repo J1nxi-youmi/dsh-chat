@@ -88,11 +88,14 @@ class _ProfileDialogState extends State<ProfileDialog> {
       if (files.isEmpty) return;
 
       final picked = files.first;
-      Uint8List? bytes = picked.bytes;
-      if (bytes == null && picked.path != null) {
-        bytes = await File(picked.path!).readAsBytes();
+      final path = picked.path;
+      if (path == null || path.isEmpty) {
+        if (!mounted) return;
+        setState(() => _errorText = '无法读取所选图片，请重新选择');
+        return;
       }
-      if (bytes == null || bytes.isEmpty) {
+      final bytes = await File(path).readAsBytes();
+      if (bytes.isEmpty) {
         if (!mounted) return;
         setState(() => _errorText = '无法读取所选图片，请重新选择');
         return;

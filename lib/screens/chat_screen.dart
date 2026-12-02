@@ -461,14 +461,13 @@ class _ChatPaneState extends State<ChatPane> {
 
   Future<void> _pickAndSendFile() async {
     if (_sending) return;
-    final picked = await FilePicker.pickFiles(withData: true);
-    if (picked == null || picked.files.isEmpty) return;
-    final file = picked.files.first;
-    List<int>? bytes = file.bytes;
-    if (bytes == null && file.path != null) {
-      bytes = await File(file.path!).readAsBytes();
-    }
-    if (bytes == null || bytes.isEmpty) return;
+    final files = await FilePicker.pickFiles();
+    if (files.isEmpty) return;
+    final file = files.first;
+    final filePath = file.path;
+    if (filePath == null || filePath.isEmpty) return;
+    final bytes = await File(filePath).readAsBytes();
+    if (bytes.isEmpty) return;
 
     final name = file.name;
     final lower = name.toLowerCase();

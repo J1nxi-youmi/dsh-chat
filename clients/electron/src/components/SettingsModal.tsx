@@ -278,7 +278,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               className={`tab-btn ${tab === 'about' ? 'active' : ''}`}
               onClick={() => setTab('about')}
             >
-              关于与更新
+              更新
             </button>
           </div>
 
@@ -291,9 +291,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     <div style={{ fontWeight: 700, fontSize: 15 }}>{user.nickname}</div>
                     <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                       UID: {user.uid} · {user.role}
-                    </div>
-                    <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                      服务器：{server.serverName} ({server.host})
                     </div>
                   </div>
                 </div>

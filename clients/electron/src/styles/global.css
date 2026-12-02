@@ -239,6 +239,8 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-secondary:hover:not(:disabled) {
@@ -256,6 +258,8 @@ button:disabled {
   align-items: center;
   justify-content: center;
   gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-link {
@@ -302,9 +306,11 @@ button:disabled {
 .tab-btn {
   flex: 1;
   height: 34px;
+  padding: 0 8px;
   border-radius: 8px;
   font-weight: 500;
   color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .tab-btn.active {
@@ -808,7 +814,7 @@ button:disabled {
 
 .modal-box {
   width: 100%;
-  max-width: 540px;
+  max-width: 580px;
   max-height: 85vh;
   background: var(--bg-surface);
   border: 1px solid var(--border);

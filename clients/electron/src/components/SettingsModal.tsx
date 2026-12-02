@@ -1,13 +1,40 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Copy, KeyRound, Laptop, LogOut, Plus, Shield, Trash2, Upload, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  KeyRound,
+  Laptop,
+  Loader2,
+  LogOut,
+  Plus,
+  RefreshCw,
+  Shield,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { ApiError, QingyuApiClient } from '../services/api';
-import type { DeviceItem, InviteItem, ServerProfile, UserProfile } from '../types';
+import { checkAppUpdate } from '../services/updater';
+import type {
+  AppPreferences,
+  DeviceItem,
+  InviteItem,
+  ServerProfile,
+  ThemeMode,
+  UpdateCheckResult,
+  UserProfile,
+} from '../types';
 import { Avatar } from './Avatar';
 
 interface SettingsModalProps {
   api: QingyuApiClient;
   server: ServerProfile;
   user: UserProfile;
+  appVersion: string;
+  prefs: AppPreferences;
+  onPrefsChange: (prefs: AppPreferences) => void;
   onClose: () => void;
   onUserUpdated: (user: UserProfile) => void;
   onLogout: () => void;
@@ -15,10 +42,15 @@ interface SettingsModalProps {
   onNotify: (text: string) => void;
 }
 
+type SettingsTab = 'profile' | 'security' | 'devices' | 'invites' | 'appearance' | 'about';
+
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   api,
   server,
   user,
+  appVersion,
+  prefs,
+  onPrefsChange,
   onClose,
   onUserUpdated,
   onLogout,
@@ -26,7 +58,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onNotify,
 }) => {
   const isAdmin = user.uid === 10001 && user.role === 'admin';
-  const [tab, setTab] = useState<'profile' | 'security' | 'devices' | 'invites'>('profile');
+  const [tab, setTab] = useState<SettingsTab>('profile');
 
   // 资料
   const [nickname, setNickname] = useState(user.nickname);
@@ -46,11 +78,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [invites, setInvites] = useState<InviteItem[]>([]);
   const [inviteHours, setInviteHours] = useState(72);
 
+  // 关于与更新
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+
   useEffect(() => {
     if (tab === 'devices') {
       void loadDevices();
     } else if (tab === 'invites' && isAdmin) {
       void loadInvites();
+    } else if (tab === 'about' && !updateInfo && !checkingUpdate) {
+      void handleCheckUpdate();
     }
   }, [tab]);
 
@@ -69,6 +108,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setInvites(res.items ?? []);
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : '加载邀请码失败');
+    }
+  };
+
+  const handleCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    setUpdateError(null);
+    try {
+      const res = await checkAppUpdate(appVersion);
+      setUpdateInfo(res);
+    } catch (err) {
+      setUpdateError(err instanceof Error ? err.message : '检查更新失败，请检查网络');
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const openUrl = (url: string) => {
+    if (window.qingyuAPI) {
+      void window.qingyuAPI.openExternal(url);
+    } else {
+      window.open(url, '_blank', 'noopener,noreferrer');
     }
   };
 
@@ -160,6 +220,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
   };
 
+  const setTheme = (theme: ThemeMode) => {
+    onPrefsChange({ ...prefs, theme });
+  };
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-box" onClick={(e) => e.stopPropagation()}>
@@ -171,7 +235,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
 
         <div className="modal-body">
-          <div className="tab-row">
+          <div className="tab-row" style={{ flexWrap: 'wrap' }}>
             <button
               type="button"
               className={`tab-btn ${tab === 'profile' ? 'active' : ''}`}
@@ -202,6 +266,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 邀请码
               </button>
             )}
+            <button
+              type="button"
+              className={`tab-btn ${tab === 'appearance' ? 'active' : ''}`}
+              onClick={() => setTab('appearance')}
+            >
+              外观
+            </button>
+            <button
+              type="button"
+              className={`tab-btn ${tab === 'about' ? 'active' : ''}`}
+              onClick={() => setTab('about')}
+            >
+              关于与更新
+            </button>
           </div>
 
           {tab === 'profile' && (
@@ -412,6 +490,123 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     </div>
                   </div>
                 ))
+              )}
+            </div>
+          )}
+
+          {tab === 'appearance' && (
+            <div>
+              <div className="field">
+                <label>主题配色</label>
+                <div className="tab-row">
+                  <button
+                    type="button"
+                    className={`tab-btn ${prefs.theme === 'system' ? 'active' : ''}`}
+                    onClick={() => setTheme('system')}
+                  >
+                    跟随系统
+                  </button>
+                  <button
+                    type="button"
+                    className={`tab-btn ${prefs.theme === 'light' ? 'active' : ''}`}
+                    onClick={() => setTheme('light')}
+                  >
+                    浅色模式
+                  </button>
+                  <button
+                    type="button"
+                    className={`tab-btn ${prefs.theme === 'dark' ? 'active' : ''}`}
+                    onClick={() => setTheme('dark')}
+                  >
+                    深色模式
+                  </button>
+                </div>
+              </div>
+
+              <label className="switch-row" style={{ cursor: 'pointer' }}>
+                <div>
+                  <div style={{ fontWeight: 600 }}>关闭窗口时最小化到系统托盘</div>
+                  <div className="field-hint" style={{ marginTop: 2 }}>
+                    开启后点击右上角关闭按钮将驻留托盘后台，保持实时收消息与桌面通知
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={prefs.minimizeToTray}
+                  onChange={(e) =>
+                    onPrefsChange({ ...prefs, minimizeToTray: e.target.checked })
+                  }
+                />
+              </label>
+            </div>
+          )}
+
+          {tab === 'about' && (
+            <div>
+              <div className="list-card">
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 15 }}>青屿（Qingyu IM）Windows 桌面端</div>
+                  <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: 2 }}>
+                    当前版本：v{appVersion}
+                    {updateInfo ? ` · 最新版本：v${updateInfo.latestVersion}` : ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={checkingUpdate}
+                  onClick={() => void handleCheckUpdate()}
+                >
+                  {checkingUpdate ? <Loader2 size={14} /> : <RefreshCw size={14} />}
+                  <span>{checkingUpdate ? '检查中...' : '检查更新'}</span>
+                </button>
+              </div>
+
+              {updateError && <div className="alert-error">{updateError}</div>}
+
+              {updateInfo && (
+                <div style={{ marginTop: 12 }}>
+                  <div className="alert-info" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <CheckCircle2 size={16} />
+                    <span>
+                      {updateInfo.hasUpdate
+                        ? `发现新版本 v${updateInfo.latestVersion}，建议下载更新`
+                        : `当前已是最新版本（v${updateInfo.latestVersion}）`}
+                    </span>
+                  </div>
+
+                  <div className="release-notes-box">{updateInfo.notes}</div>
+
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    {updateInfo.installerAsset && (
+                      <button
+                        type="button"
+                        className="btn-primary"
+                        style={{ flex: 1 }}
+                        onClick={() => openUrl(updateInfo.installerAsset!.downloadUrl)}
+                      >
+                        <Download size={15} />
+                        <span>下载安装包 ({updateInfo.installerAsset.name})</span>
+                      </button>
+                    )}
+                    {updateInfo.portableAsset && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        onClick={() => openUrl(updateInfo.portableAsset!.downloadUrl)}
+                      >
+                        <Download size={14} /> 便携版
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => openUrl(updateInfo.releaseUrl)}
+                    >
+                      <ExternalLink size={14} /> Release 页面
+                    </button>
+                  </div>
+                </div>
               )}
             </div>
           )}

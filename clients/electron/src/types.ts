@@ -166,6 +166,39 @@ export type WsIncomingEvent =
     }
   | { type: 'read.sync'; room_id: string; uid: number; read_seq: number };
 
+export type ThemeMode = 'system' | 'light' | 'dark';
+
+export interface AppPreferences {
+  theme: ThemeMode;
+  minimizeToTray: boolean;
+}
+
+export interface CustomStickerItem {
+  id: string;
+  mediaId: string;
+  name: string;
+  tags: string[];
+  createdAt: number;
+  lastUsedAt?: number;
+}
+
+export interface ReleaseAssetInfo {
+  name: string;
+  size: number;
+  downloadUrl: string;
+}
+
+export interface UpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  publishedAt: string;
+  releaseUrl: string;
+  notes: string;
+  installerAsset: ReleaseAssetInfo | null;
+  portableAsset: ReleaseAssetInfo | null;
+}
+
 declare global {
   interface Window {
     qingyuAPI?: {
@@ -178,8 +211,14 @@ declare global {
         appVersion: string;
         isDev: boolean;
       }>;
+      setWindowMode: (mode: 'auth' | 'main') => Promise<boolean>;
+      setMinimizeToTray: (enabled: boolean) => Promise<boolean>;
       isFocused: () => Promise<boolean>;
       openExternal: (url: string) => Promise<void>;
+      saveMediaAs: (payload: {
+        url: string;
+        filename?: string;
+      }) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }>;
       notify: (payload: { title: string; body: string; roomId?: string }) => Promise<boolean>;
       onNotificationClick: (handler: (data: { roomId: string }) => void) => () => void;
     };

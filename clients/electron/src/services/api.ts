@@ -413,4 +413,10 @@ export class QingyuApiClient {
     });
     return this.request('POST', `/api/media?${query.toString()}`, { rawBody: form });
   }
+
+  async transcribeMedia(mediaId: string): Promise<{ ok: true; id: string; text: string }> {
+    return this.request('POST', '/api/transcribe', {
+      body: { id: mediaId },
+    });
+  }
 }

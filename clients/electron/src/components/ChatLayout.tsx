@@ -1,9 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import {
+  Copy,
   FileText,
   Image as ImageIcon,
   MessageSquare,
+  Mic,
   Paperclip,
   RefreshCw,
   Reply,
@@ -11,6 +13,10 @@ import {
   Search,
   Send,
   Settings,
+  Smile,
+  Square,
+  Trash2,
+  Upload,
   Users,
   X,
 } from 'lucide-react';
@@ -18,11 +24,19 @@ import { ApiError, QingyuApiClient } from '../services/api';
 import {
   getCachedMessages,
   getCachedRooms,
+  getCustomStickers,
+  getHiddenMessageIds,
+  getTranscriptCache,
   saveCachedMessages,
   saveCachedRooms,
+  saveCustomStickers,
+  saveHiddenMessageIds,
+  saveTranscriptCache,
 } from '../services/storage';
 import { QingyuWsClient } from '../services/ws';
 import type {
+  AppPreferences,
+  CustomStickerItem,
   MessageAttachment,
   MessageDTO,
   RoomItem,
@@ -33,16 +47,35 @@ import type {
   WsIncomingEvent,
 } from '../types';
 import { Avatar } from './Avatar';
+import { ContactsView } from './ContactsView';
+import { ImageLightbox } from './ImageLightbox';
 import { SettingsModal } from './SettingsModal';
-import { SocialModal } from './SocialModal';
+import { StickerPanel } from './StickerPanel';
+import { VoiceBubble } from './VoiceBubble';
 
 interface ChatLayoutProps {
   server: ServerProfile;
   session: SessionData;
+  appVersion: string;
+  prefs: AppPreferences;
+  onPrefsChange: (prefs: AppPreferences) => void;
   onUserUpdated: (user: UserProfile) => void;
   onLogout: (reason?: string) => void;
   onSwitchServer: () => void;
   onNotify: (text: string) => void;
+}
+
+interface PendingAttachment {
+  localId: string;
+  file: File;
+  kind: 'image' | 'file';
+  previewUrl?: string;
+}
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  msg: MessageDTO;
 }
 
 function generateClientMsgId(): string {
@@ -59,7 +92,6 @@ function mergeMessages(existing: MessageDTO[], incoming: MessageDTO[]): MessageD
     byKey.set(key, m);
   }
   for (const m of incoming) {
-    // 若服务端回来了正式 seq，移除对应的 pending 乐观消息
     if (m.seq > 0 && m.client_msg_id) {
       byKey.delete(`cid:${m.client_msg_id}`);
     }
@@ -118,6 +150,9 @@ function renderMessageText(text: string): React.ReactNode {
 export const ChatLayout: React.FC<ChatLayoutProps> = ({
   server,
   session,
+  appVersion,
+  prefs,
+  onPrefsChange,
   onUserUpdated,
   onLogout,
   onSwitchServer,
@@ -128,6 +163,7 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
     [server.apiBase, session.token],
   );
 
+  const [navTab, setNavTab] = useState<'messages' | 'contacts'>('messages');
   const [rooms, setRooms] = useState<RoomItem[]>([]);
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
   const [messagesByRoom, setMessagesByRoom] = useState<Record<string, MessageDTO[]>>({});
@@ -136,13 +172,33 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
   const [roomSearch, setRoomSearch] = useState('');
   const [msgSearch, setMsgSearch] = useState('');
   const [showMsgSearch, setShowMsgSearch] = useState(false);
+  const [highlightMsgId, setHighlightMsgId] = useState<string | null>(null);
+
   const [draft, setDraft] = useState('');
   const [replyTo, setReplyTo] = useState<MessageDTO | null>(null);
+  const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
 
-  const [showSocial, setShowSocial] = useState(false);
+  // 表情包、灯箱、右键菜单、设置
+  const [showStickerPanel, setShowStickerPanel] = useState(false);
+  const [stickers, setStickers] = useState<CustomStickerItem[]>([]);
+  const [hiddenMsgIds, setHiddenMsgIds] = useState<Set<string>>(new Set());
+  const [transcripts, setTranscripts] = useState<Record<string, string>>({});
+  const [transcribingIds, setTranscribingIds] = useState<Set<string>>(new Set());
+  const [lightbox, setLightbox] = useState<{ src: string; filename?: string } | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [pendingFriendCount, setPendingFriendCount] = useState(0);
+
+  // 语音录制状态
+  const [recording, setRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const recordChunksRef = useRef<Blob[]>([]);
+  const recordTimerRef = useRef<number | null>(null);
+  const recordStartMsRef = useRef<number>(0);
+  const recordCancelRef = useRef<boolean>(false);
 
   const activeRoomIdRef = useRef<string | null>(null);
   const messagesRef = useRef<Record<string, MessageDTO[]>>({});
@@ -150,12 +206,44 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
   const wsClientRef = useRef<QingyuWsClient | null>(null);
 
   const viewportRef = useRef<HTMLDivElement>(null);
+  const roomSearchInputRef = useRef<HTMLInputElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   activeRoomIdRef.current = activeRoomId;
   messagesRef.current = messagesByRoom;
   roomsRef.current = rooms;
+
+  const totalUnread = useMemo(
+    () => rooms.reduce((sum, r) => sum + (r.unread_count || 0), 0),
+    [rooms],
+  );
+
+  // Ctrl+K 全局快捷搜索 + 点击空白关闭右键菜单/表情面板
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setNavTab('messages');
+        window.setTimeout(() => {
+          roomSearchInputRef.current?.focus();
+          roomSearchInputRef.current?.select();
+        }, 0);
+      } else if (e.key === 'Escape') {
+        setContextMenu(null);
+        setShowStickerPanel(false);
+      }
+    };
+    const onGlobalClick = () => {
+      setContextMenu(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('click', onGlobalClick);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('click', onGlobalClick);
+    };
+  }, []);
 
   const updateRoomMessages = useCallback(
     (roomId: string, updater: (prev: MessageDTO[]) => MessageDTO[]) => {
@@ -202,7 +290,7 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
       try {
         await api.markRead(roomId, readSeq);
       } catch {
-        // ignore transient read sync error
+        // ignore
       }
     },
     [api],
@@ -210,27 +298,22 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
 
   const syncRoomIncremental = useCallback(
     async (roomId: string) => {
-      // 先加载本地缓存实现 0ms 首屏
       let localList = messagesRef.current[roomId];
       if (!localList) {
         localList = await getCachedMessages(server.host, roomId);
         if (localList.length > 0) {
-          setMessagesByRoom((prev) =>
-            prev[roomId] ? prev : { ...prev, [roomId]: localList! },
-          );
+          setMessagesByRoom((prev) => (prev[roomId] ? prev : { ...prev, [roomId]: localList! }));
         }
       }
 
       let cursor = localList.reduce((max, m) => (m.seq > max ? m.seq : max), 0);
       let hasMore = true;
-      let latestList = localList;
 
       try {
         while (hasMore) {
           const res = await api.fetchMessages(roomId, cursor, 100);
           const batch = res.items ?? [];
           if (batch.length > 0) {
-            latestList = mergeMessages(latestList, batch);
             cursor = batch[batch.length - 1].seq;
             updateRoomMessages(roomId, (prev) => mergeMessages(prev, batch));
           }
@@ -248,14 +331,25 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
     [api, server.host, updateRoomMessages, markRoomRead, onLogout],
   );
 
-  // 初始化：先读缓存，再刷新资料、房间与好友红点
+  // 初始化：本地缓存（会话、自定义表情、隐藏消息、语音转写缓存）+ 服务端同步
   useEffect(() => {
     let cancelled = false;
     const bootstrap = async () => {
-      const cached = await getCachedRooms(server.host);
-      if (!cancelled && cached.length > 0) {
-        setRooms(cached);
-        setActiveRoomId((prev) => prev ?? cached[0].id);
+      const [cachedRooms, savedStickers, savedHidden, savedTranscripts] = await Promise.all([
+        getCachedRooms(server.host),
+        getCustomStickers(server.host),
+        getHiddenMessageIds(server.host),
+        getTranscriptCache(server.host),
+      ]);
+      if (cancelled) return;
+
+      setStickers(savedStickers);
+      setHiddenMsgIds(new Set(savedHidden));
+      setTranscripts(savedTranscripts);
+
+      if (cachedRooms.length > 0) {
+        setRooms(cachedRooms);
+        setActiveRoomId((prev) => prev ?? cachedRooms[0].id);
       }
 
       try {
@@ -287,24 +381,24 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
     };
   }, [api, server.host, refreshRooms, onUserUpdated, onLogout]);
 
-  // 切换当前房间时增量同步
   useEffect(() => {
     if (!activeRoomId) return;
     setReplyTo(null);
+    setShowStickerPanel(false);
     void syncRoomIncremental(activeRoomId);
   }, [activeRoomId, syncRoomIncremental]);
 
-  // 系统通知点击直达对应会话
   useEffect(() => {
     if (!window.qingyuAPI) return;
     return window.qingyuAPI.onNotificationClick(({ roomId }) => {
       if (roomId) {
+        setNavTab('messages');
         setActiveRoomId(roomId);
       }
     });
   }, []);
 
-  // WebSocket 生命周期与实时事件处理
+  // WebSocket 实时事件
   useEffect(() => {
     const client = new QingyuWsClient(server.wsUrl, session.token, {
       onStateChange: (state) => {
@@ -316,9 +410,7 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
           }
         }
       },
-      onAuthError: (msg) => {
-        onLogout(msg);
-      },
+      onAuthError: (msg) => onLogout(msg),
       onEvent: (event: WsIncomingEvent) => {
         if (event.type === 'msg.new') {
           const msg = event.message;
@@ -329,7 +421,6 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
           if (localMax === 0 || msg.seq === localMax + 1 || msg.seq <= localMax) {
             updateRoomMessages(roomId, (prev) => mergeMessages(prev, [msg]));
           } else {
-            // 出现 seq 空洞，按规范拉一次 fetchSince 补齐
             void syncRoomIncremental(roomId);
           }
 
@@ -365,15 +456,15 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
             void markRoomRead(roomId, msg.seq);
           }
 
-          // 窗口未聚焦且非自己发的消息，触发 Windows 系统原生通知
           if (msg.sender_uid !== session.uid && window.qingyuAPI) {
             void window.qingyuAPI.isFocused().then((focused) => {
               if (!focused) {
                 const room = roomsRef.current.find((r) => r.id === roomId);
                 const title = room?.title || msg.sender_nickname || '青屿新消息';
+                const attKind = msg.attachments?.[0]?.kind;
                 const preview = msg.revoked
                   ? '撤回了一条消息'
-                  : msg.text || (msg.attachments?.length ? '[附件]' : '发来一条消息');
+                  : msg.text || (attKind === 'voice' ? '[语音]' : attKind === 'image' ? '[图片]' : '[附件]');
                 void window.qingyuAPI?.notify({
                   title,
                   body: `${msg.sender_nickname}: ${preview}`,
@@ -393,10 +484,7 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
           setRooms((prev) =>
             prev.map((r) =>
               r.id === event.room_id && r.last_message?.id === event.id
-                ? {
-                    ...r,
-                    last_message: { ...r.last_message, revoked: true, text: '' },
-                  }
+                ? { ...r, last_message: { ...r.last_message, revoked: true, text: '' } }
                 : r,
             ),
           );
@@ -450,42 +538,76 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
     );
   }, [rooms, roomSearch]);
 
-  const activeMessages = useMemo(() => {
+  const allVisibleRoomMessages = useMemo(() => {
     const raw = activeRoomId ? (messagesByRoom[activeRoomId] ?? []) : [];
+    return raw.filter((m) => !hiddenMsgIds.has(m.id));
+  }, [activeRoomId, messagesByRoom, hiddenMsgIds]);
+
+  const activeMessages = useMemo(() => {
     const q = msgSearch.trim().toLowerCase();
-    if (!q) return raw;
-    return raw.filter(
+    if (!q) return allVisibleRoomMessages;
+    return allVisibleRoomMessages.filter(
       (m) =>
         !m.revoked &&
         (m.text.toLowerCase().includes(q) || m.sender_nickname.toLowerCase().includes(q)),
     );
-  }, [activeRoomId, messagesByRoom, msgSearch]);
+  }, [allVisibleRoomMessages, msgSearch]);
 
   const messageMap = useMemo(() => {
     const map = new Map<string, MessageDTO>();
-    const raw = activeRoomId ? (messagesByRoom[activeRoomId] ?? []) : [];
-    for (const m of raw) {
+    for (const m of allVisibleRoomMessages) {
       map.set(m.id, m);
     }
     return map;
-  }, [activeRoomId, messagesByRoom]);
+  }, [allVisibleRoomMessages]);
 
   const rowVirtualizer = useVirtualizer({
     count: activeMessages.length,
     getScrollElement: () => viewportRef.current,
-    estimateSize: () => 84,
+    estimateSize: () => 88,
     overscan: 10,
   });
 
-  // 新消息到达时自动滚到底部
   const lastMessageKey =
     activeMessages.length > 0
       ? `${activeRoomId}:${activeMessages[activeMessages.length - 1].id}:${activeMessages.length}`
       : '';
   useEffect(() => {
-    if (!activeRoomId || activeMessages.length === 0 || msgSearch.trim()) return;
+    if (!activeRoomId || activeMessages.length === 0 || msgSearch.trim() || highlightMsgId) return;
     rowVirtualizer.scrollToIndex(activeMessages.length - 1, { align: 'end' });
-  }, [lastMessageKey, activeRoomId, msgSearch]);
+  }, [lastMessageKey, activeRoomId, msgSearch, highlightMsgId]);
+
+  const enqueueFiles = (files: FileList | File[], forceKind?: 'image' | 'file') => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    const added: PendingAttachment[] = [];
+    for (const file of list) {
+      const kind: 'image' | 'file' =
+        forceKind ?? (file.type.startsWith('image/') ? 'image' : 'file');
+      const maxBytes = kind === 'image' ? 10 * 1024 * 1024 : 20 * 1024 * 1024;
+      if (file.size > maxBytes) {
+        onNotify(`${file.name} 超过大小限制（${kind === 'image' ? '10MB' : '20MB'}）`);
+        continue;
+      }
+      added.push({
+        localId: generateClientMsgId(),
+        file,
+        kind,
+        previewUrl: kind === 'image' ? URL.createObjectURL(file) : undefined,
+      });
+    }
+    if (added.length > 0) {
+      setPendingFiles((prev) => [...prev, ...added].slice(0, 9));
+    }
+  };
+
+  const removePendingFile = (localId: string) => {
+    setPendingFiles((prev) => {
+      const target = prev.find((item) => item.localId === localId);
+      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      return prev.filter((item) => item.localId !== localId);
+    });
+  };
 
   const sendPayload = useCallback(
     async (text: string, attachments: MessageAttachment[] = []) => {
@@ -556,35 +678,183 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
     [activeRoomId, api, replyTo, session.uid, session.user, updateRoomMessages, onNotify],
   );
 
-  const handleUploadAndSend = async (file: File, forceKind?: 'image' | 'file') => {
+  const handleSendComposite = async () => {
     if (!activeRoomId || uploading) return;
-    const kind: 'image' | 'file' =
-      forceKind ?? (file.type.startsWith('image/') ? 'image' : 'file');
-    const maxBytes = kind === 'image' ? 10 * 1024 * 1024 : 20 * 1024 * 1024;
-    if (file.size > maxBytes) {
-      onNotify(kind === 'image' ? '图片不能超过 10MB' : '文件不能超过 20MB');
-      return;
+    if (!draft.trim() && pendingFiles.length === 0) return;
+
+    const attachments: MessageAttachment[] = [];
+    if (pendingFiles.length > 0) {
+      setUploading(true);
+      try {
+        for (const item of pendingFiles) {
+          const uploaded = await api.uploadMedia(item.file, item.kind);
+          attachments.push({
+            id: uploaded.id,
+            kind: uploaded.kind,
+            name: uploaded.name,
+            mime: uploaded.mime,
+            size: uploaded.size,
+          });
+        }
+        for (const item of pendingFiles) {
+          if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+        }
+        setPendingFiles([]);
+      } catch (err) {
+        onNotify(err instanceof ApiError ? err.message : '附件上传失败');
+        setUploading(false);
+        return;
+      } finally {
+        setUploading(false);
+      }
     }
 
-    setUploading(true);
+    await sendPayload(draft, attachments);
+  };
+
+  // ---- 语音录制 ----
+  const startVoiceRecording = async () => {
+    if (recording || !activeRoomId) return;
     try {
-      const uploaded = await api.uploadMedia(file, kind);
-      await sendPayload(draft, [
-        {
-          id: uploaded.id,
-          kind: uploaded.kind,
-          name: uploaded.name,
-          mime: uploaded.mime,
-          size: uploaded.size,
-        },
-      ]);
-    } catch (err) {
-      onNotify(err instanceof ApiError ? err.message : '附件上传失败');
-    } finally {
-      setUploading(false);
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : 'audio/webm';
+      const recorder = new MediaRecorder(stream, { mimeType });
+      recordChunksRef.current = [];
+      recordCancelRef.current = false;
+      recordStartMsRef.current = Date.now();
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recordChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        if (recordTimerRef.current !== null) {
+          window.clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+        }
+        setRecording(false);
+        setRecordSeconds(0);
+
+        if (recordCancelRef.current) return;
+        const durationSec = Math.max(1, Number(((Date.now() - recordStartMsRef.current) / 1000).toFixed(1)));
+        const blob = new Blob(recordChunksRef.current, { type: mimeType });
+        if (blob.size < 200) {
+          onNotify('录音时间太短');
+          return;
+        }
+
+        const voiceFile = new File([blob], `voice_${Date.now()}.webm`, { type: mimeType });
+        setUploading(true);
+        try {
+          const uploaded = await api.uploadMedia(voiceFile, 'voice', durationSec);
+          await sendPayload('', [
+            {
+              id: uploaded.id,
+              kind: 'voice',
+              name: uploaded.name,
+              mime: uploaded.mime,
+              size: uploaded.size,
+              duration: durationSec,
+            },
+          ]);
+        } catch (err) {
+          onNotify(err instanceof ApiError ? err.message : '语音发送失败');
+        } finally {
+          setUploading(false);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecording(true);
+      setRecordSeconds(0);
+      recordTimerRef.current = window.setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
+    } catch {
+      onNotify('无法访问麦克风，请检查系统录音权限');
     }
   };
 
+  const stopVoiceRecording = (cancel: boolean) => {
+    recordCancelRef.current = cancel;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+      mediaRecorderRef.current.stop();
+    }
+  };
+
+  // ---- 语音转文字 ----
+  const handleTranscribe = async (mediaId: string) => {
+    if (transcribingIds.has(mediaId)) return;
+    setTranscribingIds((prev) => new Set(prev).add(mediaId));
+    try {
+      const res = await api.transcribeMedia(mediaId);
+      setTranscripts((prev) => {
+        const next = { ...prev, [mediaId]: res.text };
+        void saveTranscriptCache(server.host, next);
+        return next;
+      });
+    } catch (err) {
+      onNotify(err instanceof ApiError ? err.message : '语音转文字失败');
+    } finally {
+      setTranscribingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(mediaId);
+        return next;
+      });
+    }
+  };
+
+  // ---- 自定义表情包 ----
+  const handleAddSticker = async (file: File, label: string) => {
+    if (file.size > 5 * 1024 * 1024) {
+      onNotify('表情图片不能超过 5MB');
+      return;
+    }
+    try {
+      const uploaded = await api.uploadMedia(file, 'image');
+      const item: CustomStickerItem = {
+        id: generateClientMsgId(),
+        mediaId: uploaded.id,
+        name: label,
+        tags: [label],
+        createdAt: Date.now(),
+      };
+      setStickers((prev) => {
+        const next = [item, ...prev];
+        void saveCustomStickers(server.host, next);
+        return next;
+      });
+      onNotify('已添加到我的表情');
+    } catch (err) {
+      onNotify(err instanceof ApiError ? err.message : '添加表情失败');
+    }
+  };
+
+  const handleSendSticker = async (sticker: CustomStickerItem) => {
+    setShowStickerPanel(false);
+    setStickers((prev) => {
+      const next = prev.map((s) => (s.id === sticker.id ? { ...s, lastUsedAt: Date.now() } : s));
+      void saveCustomStickers(server.host, next);
+      return next;
+    });
+    await sendPayload('', [{ id: sticker.mediaId, kind: 'image', name: `${sticker.name}.png` }]);
+  };
+
+  const handleDeleteSticker = (id: string) => {
+    setStickers((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      void saveCustomStickers(server.host, next);
+      return next;
+    });
+  };
+
+  // ---- 撤回与本地隐藏删除 ----
   const handleRevoke = async (msg: MessageDTO) => {
     if (!activeRoomId || !msg.id) return;
     try {
@@ -594,415 +864,712 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
     }
   };
 
-  const handleOpenRoomFromModal = async (roomId: string) => {
+  const handleLocalHideMessage = (msgId: string) => {
+    setHiddenMsgIds((prev) => {
+      const next = new Set(prev);
+      next.add(msgId);
+      void saveHiddenMessageIds(server.host, Array.from(next));
+      return next;
+    });
+    onNotify('已在本地隐藏该消息');
+  };
+
+  const handleLocateMessage = (msgId: string) => {
+    setMsgSearch('');
+    setShowMsgSearch(false);
+    setHighlightMsgId(msgId);
+    window.setTimeout(() => {
+      const idx = allVisibleRoomMessages.findIndex((m) => m.id === msgId);
+      if (idx >= 0) {
+        rowVirtualizer.scrollToIndex(idx, { align: 'center' });
+      }
+    }, 30);
+    window.setTimeout(() => {
+      setHighlightMsgId((curr) => (curr === msgId ? null : curr));
+    }, 2200);
+  };
+
+  const handleOpenRoomFromContacts = async (roomId: string) => {
+    setNavTab('messages');
     await refreshRooms();
     setActiveRoomId(roomId);
   };
 
-  const wsLabel =
-    wsState === 'connected' ? '已连接' : wsState === 'connecting' ? '连接中...' : '已断开';
-
   return (
     <div className="chat-shell">
-      {/* 左侧会话栏 */}
-      <aside className="sidebar">
-        <div className="sidebar-top">
+      {/* 最左侧 66px 纵向导航栏 */}
+      <nav className="nav-rail" aria-label="主导航">
+        <div className="nav-rail-top">
           <button
             type="button"
-            className="me-trigger"
+            className="rail-avatar-btn"
+            title={`${session.user.nickname} (#${session.uid})`}
             onClick={() => setShowSettings(true)}
-            title="账号与设置"
           >
             <Avatar
               name={session.user.nickname}
               src={api.resolveUrl(session.user.avatar_url)}
-              size={38}
+              size={40}
             />
-            <div className="me-meta">
-              <div className="me-name">{session.user.nickname}</div>
-              <div className="me-sub">
-                <span className={`status-dot ${wsState}`} />
-                <span>{wsLabel}</span>
-                <span className="mono">#{session.uid}</span>
-              </div>
-            </div>
+            <span className={`rail-status-dot ${wsState}`} />
           </button>
 
-          <div style={{ display: 'flex', gap: 4 }}>
-            <button
-              type="button"
-              className="icon-btn"
-              title="好友与群聊"
-              onClick={() => setShowSocial(true)}
-            >
-              <Users size={18} />
-              {pendingFriendCount > 0 && <span className="badge-dot" />}
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              title="刷新会话"
-              onClick={() => void refreshRooms()}
-            >
-              <RefreshCw size={17} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              title="设置"
-              onClick={() => setShowSettings(true)}
-            >
-              <Settings size={18} />
-            </button>
-          </div>
+          <button
+            type="button"
+            className={`nav-rail-btn ${navTab === 'messages' ? 'active' : ''}`}
+            onClick={() => setNavTab('messages')}
+          >
+            <MessageSquare size={20} />
+            <span>消息</span>
+            {totalUnread > 0 && (
+              <span className="rail-badge">{totalUnread > 99 ? '99+' : totalUnread}</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            className={`nav-rail-btn ${navTab === 'contacts' ? 'active' : ''}`}
+            onClick={() => setNavTab('contacts')}
+          >
+            <Users size={20} />
+            <span>联系人</span>
+            {pendingFriendCount > 0 && <span className="rail-badge">{pendingFriendCount}</span>}
+          </button>
         </div>
 
-        <div className="sidebar-search">
-          <input
-            className="input"
-            placeholder="筛选会话..."
-            value={roomSearch}
-            onChange={(e) => setRoomSearch(e.target.value)}
-          />
-        </div>
+        <button
+          type="button"
+          className="nav-rail-btn"
+          title="账号与设置"
+          onClick={() => setShowSettings(true)}
+        >
+          <Settings size={20} />
+          <span>设置</span>
+        </button>
+      </nav>
 
-        <div className="room-list">
-          {filteredRooms.length === 0 ? (
-            <div className="field-hint" style={{ textAlign: 'center', padding: 20 }}>
-              暂无会话，点击右上角「好友与群聊」发起聊天。
-            </div>
-          ) : (
-            filteredRooms.map((room) => {
-              const last = room.last_message;
-              const preview = !last
-                ? '暂无消息'
-                : last.revoked
-                  ? '已撤回一条消息'
-                  : last.text || (last.attachments?.length ? '[附件]' : '');
-              return (
-                <button
-                  key={room.id}
-                  type="button"
-                  className={`room-item ${room.id === activeRoomId ? 'active' : ''}`}
-                  onClick={() => setActiveRoomId(room.id)}
-                >
-                  <Avatar name={room.title} src={api.resolveUrl(room.avatar_url)} size={40} />
-                  <div className="room-body">
-                    <div className="room-head">
-                      <span className="room-title">{room.title || room.id}</span>
-                      <span className="room-time">{formatShortTime(room.updated_at)}</span>
-                    </div>
-                    <div className="room-preview-row">
-                      <span className="room-preview">{preview}</span>
-                      {room.unread_count > 0 && (
-                        <span className="unread-pill">
-                          {room.unread_count > 99 ? '99+' : room.unread_count}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </button>
-              );
-            })
-          )}
-        </div>
-      </aside>
-
-      {/* 右侧聊天主区域 */}
-      <main className="chat-main">
-        {!activeRoom ? (
-          <div className="chat-empty">
-            <MessageSquare size={40} />
-            <div>选择一个会话开始聊天</div>
-          </div>
-        ) : (
-          <>
-            <header className="chat-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <Avatar
-                  name={activeRoom.title}
-                  src={api.resolveUrl(activeRoom.avatar_url)}
-                  size={36}
-                />
-                <div>
-                  <div className="chat-header-title">{activeRoom.title || activeRoom.id}</div>
-                  <div className="chat-header-sub mono">
-                    {activeRoom.type === 'group' ? '群聊' : '私聊'} · {activeRoom.id}
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                {showMsgSearch && (
-                  <input
-                    className="input"
-                    style={{ width: 200, height: 32 }}
-                    placeholder="搜索当前会话消息..."
-                    value={msgSearch}
-                    onChange={(e) => setMsgSearch(e.target.value)}
-                    autoFocus
-                  />
-                )}
-                <button
-                  type="button"
-                  className="icon-btn"
-                  title="搜索消息"
-                  onClick={() => {
-                    setShowMsgSearch((v) => !v);
-                    if (showMsgSearch) setMsgSearch('');
-                  }}
-                >
-                  <Search size={18} />
-                </button>
-              </div>
-            </header>
-
-            <div ref={viewportRef} className="message-viewport">
-              <div
-                style={{
-                  height: `${Math.round(rowVirtualizer.getTotalSize())}px`,
-                  width: '100%',
-                  position: 'relative',
-                }}
+      {navTab === 'contacts' ? (
+        <ContactsView
+          api={api}
+          myUid={session.uid}
+          onOpenRoom={(roomId) => void handleOpenRoomFromContacts(roomId)}
+          onNotify={onNotify}
+          onPendingCountChange={setPendingFriendCount}
+        />
+      ) : (
+        <>
+          {/* 中间栏：会话列表 */}
+          <aside className="sidebar" style={{ width: 276 }}>
+            <div className="sidebar-top">
+              <div style={{ fontWeight: 700, fontSize: 15 }}>消息</div>
+              <button
+                type="button"
+                className="icon-btn"
+                title="刷新会话"
+                onClick={() => void refreshRooms()}
               >
-                {rowVirtualizer.getVirtualItems().map((virtualRow) => {
-                  const msg = activeMessages[virtualRow.index];
-                  const isMine = msg.sender_uid === session.uid;
-                  const quoted = msg.reply_to_id ? messageMap.get(msg.reply_to_id) : undefined;
+                <RefreshCw size={16} />
+              </button>
+            </div>
 
+            <div className="sidebar-search">
+              <input
+                ref={roomSearchInputRef}
+                className="input"
+                placeholder="搜索会话 (Ctrl+K)"
+                value={roomSearch}
+                onChange={(e) => setRoomSearch(e.target.value)}
+              />
+            </div>
+
+            <div className="room-list">
+              {filteredRooms.length === 0 ? (
+                <div className="field-hint" style={{ textAlign: 'center', padding: 20 }}>
+                  暂无会话，可在左侧「联系人」中搜索 UID 发起聊天。
+                </div>
+              ) : (
+                filteredRooms.map((room) => {
+                  const last = room.last_message;
+                  const attKind = last?.attachments?.[0]?.kind;
+                  const preview = !last
+                    ? '暂无消息'
+                    : last.revoked
+                      ? '已撤回一条消息'
+                      : last.text ||
+                        (attKind === 'voice'
+                          ? '[语音]'
+                          : attKind === 'image'
+                            ? '[图片]'
+                            : '[附件]');
                   return (
-                    <div
-                      key={msg.id || msg.client_msg_id}
-                      data-index={virtualRow.index}
-                      ref={rowVirtualizer.measureElement}
-                      style={{
-                        position: 'absolute',
-                        top: `${Math.round(virtualRow.start)}px`,
-                        left: 0,
-                        width: '100%',
-                      }}
+                    <button
+                      key={room.id}
+                      type="button"
+                      className={`room-item ${room.id === activeRoomId ? 'active' : ''}`}
+                      onClick={() => setActiveRoomId(room.id)}
                     >
-                      <div className={`msg-row ${isMine ? 'mine' : ''}`}>
-                        <Avatar
-                          name={msg.sender_nickname || String(msg.sender_uid)}
-                          src={api.resolveUrl(msg.sender_avatar_url)}
-                          size={34}
-                        />
-                        <div className="msg-content-col">
-                          <div className="msg-meta">
-                            <span>{msg.sender_nickname || `UID ${msg.sender_uid}`}</span>
-                            <span>{formatShortTime(msg.created_at)}</span>
-                            {msg.pending && <span>发送中...</span>}
-                            {msg.failed && <span style={{ color: 'var(--danger)' }}>发送失败</span>}
-                          </div>
-
-                          <div className={`msg-bubble ${msg.revoked ? 'revoked' : ''}`}>
-                            {msg.revoked ? (
-                              <span>此消息已撤回</span>
-                            ) : (
-                              <>
-                                {quoted && (
-                                  <div className="msg-reply-quote">
-                                    回复 {quoted.sender_nickname}：
-                                    {quoted.revoked ? '已撤回' : quoted.text || '[附件]'}
-                                  </div>
-                                )}
-                                {msg.text && <div>{renderMessageText(msg.text)}</div>}
-                                {msg.attachments && msg.attachments.length > 0 && (
-                                  <div className="msg-attachments">
-                                    {msg.attachments.map((att) => {
-                                      const mediaUrl = api.resolveMediaUrl(att.id);
-                                      if (att.kind === 'image') {
-                                        return (
-                                          <img
-                                            key={att.id}
-                                            src={mediaUrl}
-                                            alt={att.name || '图片'}
-                                            className="msg-image"
-                                            onClick={() => {
-                                              if (window.qingyuAPI) {
-                                                void window.qingyuAPI.openExternal(mediaUrl);
-                                              } else {
-                                                window.open(mediaUrl, '_blank', 'noopener,noreferrer');
-                                              }
-                                            }}
-                                          />
-                                        );
-                                      }
-                                      return (
-                                        <a
-                                          key={att.id}
-                                          href={mediaUrl}
-                                          className="msg-file-link"
-                                          onClick={(e) => {
-                                            e.preventDefault();
-                                            if (window.qingyuAPI) {
-                                              void window.qingyuAPI.openExternal(mediaUrl);
-                                            } else {
-                                              window.open(mediaUrl, '_blank', 'noopener,noreferrer');
-                                            }
-                                          }}
-                                        >
-                                          <FileText size={15} />
-                                          <span>{att.name || `附件 ${att.id}`}</span>
-                                        </a>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </>
-                            )}
-                          </div>
-
-                          {!msg.revoked && !msg.pending && (
-                            <div className="msg-actions">
-                              <button
-                                type="button"
-                                className="msg-action-btn"
-                                onClick={() => setReplyTo(msg)}
-                              >
-                                <Reply size={12} style={{ verticalAlign: '-2px', marginRight: 2 }} />
-                                回复
-                              </button>
-                              {isMine && msg.seq > 0 && (
-                                <button
-                                  type="button"
-                                  className="msg-action-btn"
-                                  onClick={() => void handleRevoke(msg)}
-                                >
-                                  <RotateCcw
-                                    size={12}
-                                    style={{ verticalAlign: '-2px', marginRight: 2 }}
-                                  />
-                                  撤回
-                                </button>
-                              )}
-                            </div>
+                      <Avatar name={room.title} src={api.resolveUrl(room.avatar_url)} size={40} />
+                      <div className="room-body">
+                        <div className="room-head">
+                          <span className="room-title">{room.title || room.id}</span>
+                          <span className="room-time">{formatShortTime(room.updated_at)}</span>
+                        </div>
+                        <div className="room-preview-row">
+                          <span className="room-preview">{preview}</span>
+                          {room.unread_count > 0 && (
+                            <span className="unread-pill">
+                              {room.unread_count > 99 ? '99+' : room.unread_count}
+                            </span>
                           )}
                         </div>
                       </div>
-                    </div>
+                    </button>
                   );
-                })}
-              </div>
-            </div>
-
-            <div className="composer-wrap">
-              {replyTo && (
-                <div className="reply-banner">
-                  <span>
-                    回复 {replyTo.sender_nickname}：{replyTo.text || '[附件]'}
-                  </span>
-                  <button type="button" className="icon-btn" onClick={() => setReplyTo(null)}>
-                    <X size={14} />
-                  </button>
-                </div>
+                })
               )}
-
-              <div className="composer-toolbar">
-                <div style={{ display: 'flex', gap: 4 }}>
-                  <input
-                    ref={imageInputRef}
-                    type="file"
-                    accept="image/*"
-                    style={{ display: 'none' }}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = '';
-                      if (f) void handleUploadAndSend(f, 'image');
-                    }}
-                  />
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    style={{ display: 'none' }}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = '';
-                      if (f) void handleUploadAndSend(f, 'file');
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="发送图片（也可直接 Ctrl+V 粘贴）"
-                    disabled={uploading}
-                    onClick={() => imageInputRef.current?.click()}
-                  >
-                    <ImageIcon size={18} />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    title="发送文件"
-                    disabled={uploading}
-                    onClick={() => fileInputRef.current?.click()}
-                  >
-                    <Paperclip size={18} />
-                  </button>
-                </div>
-                <div className="field-hint" style={{ margin: 0 }}>
-                  {uploading ? '正在上传附件...' : 'Enter 发送，Shift + Enter 换行'}
-                </div>
-              </div>
-
-              <div className="composer-row">
-                <textarea
-                  className="composer-textarea"
-                  placeholder={`发送消息给 ${activeRoom.title || activeRoom.id}...`}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                      e.preventDefault();
-                      void sendPayload(draft);
-                    }
-                  }}
-                  onPaste={(e) => {
-                    const items = e.clipboardData?.items;
-                    if (!items) return;
-                    for (const item of Array.from(items)) {
-                      if (item.type.startsWith('image/')) {
-                        const file = item.getAsFile();
-                        if (file) {
-                          e.preventDefault();
-                          void handleUploadAndSend(file, 'image');
-                          break;
-                        }
-                      }
-                    }
-                  }}
-                />
-                <button
-                  type="button"
-                  className="send-btn"
-                  disabled={!draft.trim() || uploading}
-                  onClick={() => void sendPayload(draft)}
-                >
-                  <Send size={16} />
-                  <span>发送</span>
-                </button>
-              </div>
             </div>
-          </>
-        )}
-      </main>
+          </aside>
 
-      {showSocial && (
-        <SocialModal
-          api={api}
-          myUid={session.uid}
-          onClose={() => setShowSocial(false)}
-          onOpenRoom={(roomId) => void handleOpenRoomFromModal(roomId)}
+          {/* 右侧聊天主区域（支持拖拽上传） */}
+          <main
+            className="chat-main"
+            style={{ position: 'relative' }}
+            onDragOver={(e) => {
+              if (!activeRoom) return;
+              e.preventDefault();
+              if (!dragActive) setDragActive(true);
+            }}
+            onDragLeave={(e) => {
+              if (e.currentTarget === e.target) setDragActive(false);
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragActive(false);
+              if (!activeRoom) return;
+              if (e.dataTransfer.files?.length) {
+                enqueueFiles(e.dataTransfer.files);
+              }
+            }}
+          >
+            {dragActive && (
+              <div className="drop-overlay">
+                <Upload size={32} />
+                <span>松开鼠标即可添加到待发送附件预览栏</span>
+              </div>
+            )}
+
+            {!activeRoom ? (
+              <div className="chat-empty">
+                <MessageSquare size={40} />
+                <div>选择一个会话开始聊天</div>
+              </div>
+            ) : (
+              <>
+                <header className="chat-header">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <Avatar
+                      name={activeRoom.title}
+                      src={api.resolveUrl(activeRoom.avatar_url)}
+                      size={36}
+                    />
+                    <div>
+                      <div className="chat-header-title">{activeRoom.title || activeRoom.id}</div>
+                      <div className="chat-header-sub mono">
+                        {activeRoom.type === 'group' ? '群聊' : '私聊'} · {activeRoom.id}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {showMsgSearch && (
+                      <input
+                        className="input"
+                        style={{ width: 220, height: 32 }}
+                        placeholder="搜索当前会话消息..."
+                        value={msgSearch}
+                        onChange={(e) => setMsgSearch(e.target.value)}
+                        autoFocus
+                      />
+                    )}
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      title="搜索消息"
+                      onClick={() => {
+                        setShowMsgSearch((v) => !v);
+                        if (showMsgSearch) setMsgSearch('');
+                      }}
+                    >
+                      <Search size={18} />
+                    </button>
+                  </div>
+                </header>
+
+                <div ref={viewportRef} className="message-viewport">
+                  <div
+                    style={{
+                      height: `${Math.round(rowVirtualizer.getTotalSize())}px`,
+                      width: '100%',
+                      position: 'relative',
+                    }}
+                  >
+                    {rowVirtualizer.getVirtualItems().map((virtualRow) => {
+                      const msg = activeMessages[virtualRow.index];
+                      const isMine = msg.sender_uid === session.uid;
+                      const quoted = msg.reply_to_id ? messageMap.get(msg.reply_to_id) : undefined;
+
+                      return (
+                        <div
+                          key={msg.id || msg.client_msg_id}
+                          data-index={virtualRow.index}
+                          ref={rowVirtualizer.measureElement}
+                          style={{
+                            position: 'absolute',
+                            top: `${Math.round(virtualRow.start)}px`,
+                            left: 0,
+                            width: '100%',
+                          }}
+                        >
+                          <div
+                            className={`msg-row ${isMine ? 'mine' : ''} ${
+                              highlightMsgId === msg.id ? 'highlight' : ''
+                            }`}
+                          >
+                            <Avatar
+                              name={msg.sender_nickname || String(msg.sender_uid)}
+                              src={api.resolveUrl(msg.sender_avatar_url)}
+                              size={34}
+                            />
+                            <div className="msg-content-col">
+                              <div className="msg-meta">
+                                <span>{msg.sender_nickname || `UID ${msg.sender_uid}`}</span>
+                                <span>{formatShortTime(msg.created_at)}</span>
+                                {msg.pending && <span>发送中...</span>}
+                                {msg.failed && (
+                                  <span style={{ color: 'var(--danger)' }}>发送失败</span>
+                                )}
+                                {msgSearch.trim() && (
+                                  <button
+                                    type="button"
+                                    className="btn-link"
+                                    style={{ padding: 0, fontSize: 11 }}
+                                    onClick={() => handleLocateMessage(msg.id)}
+                                  >
+                                    定位到上下文
+                                  </button>
+                                )}
+                              </div>
+
+                              <div
+                                className={`msg-bubble ${msg.revoked ? 'revoked' : ''}`}
+                                onContextMenu={(e) => {
+                                  if (msg.revoked || msg.pending) return;
+                                  e.preventDefault();
+                                  setContextMenu({ x: e.clientX, y: e.clientY, msg });
+                                }}
+                              >
+                                {msg.revoked ? (
+                                  <span>此消息已撤回</span>
+                                ) : (
+                                  <>
+                                    {quoted && (
+                                      <div className="msg-reply-quote">
+                                        回复 {quoted.sender_nickname}：
+                                        {quoted.revoked ? '已撤回' : quoted.text || '[附件]'}
+                                      </div>
+                                    )}
+                                    {msg.text && <div>{renderMessageText(msg.text)}</div>}
+                                    {msg.attachments && msg.attachments.length > 0 && (
+                                      <div className="msg-attachments">
+                                        {msg.attachments.map((att) => {
+                                          const mediaUrl = api.resolveMediaUrl(att.id);
+                                          if (att.kind === 'image') {
+                                            return (
+                                              <img
+                                                key={att.id}
+                                                src={mediaUrl}
+                                                alt={att.name || '图片'}
+                                                className="msg-image"
+                                                onClick={() =>
+                                                  setLightbox({
+                                                    src: mediaUrl,
+                                                    filename: att.name || 'qingyu-image.png',
+                                                  })
+                                                }
+                                              />
+                                            );
+                                          }
+                                          if (att.kind === 'voice') {
+                                            return (
+                                              <VoiceBubble
+                                                key={att.id}
+                                                mediaId={att.id}
+                                                src={mediaUrl}
+                                                duration={att.duration}
+                                                transcript={transcripts[att.id]}
+                                                transcribing={transcribingIds.has(att.id)}
+                                                onTranscribe={(id) => void handleTranscribe(id)}
+                                              />
+                                            );
+                                          }
+                                          return (
+                                            <a
+                                              key={att.id}
+                                              href={mediaUrl}
+                                              className="msg-file-link"
+                                              onClick={(e) => {
+                                                e.preventDefault();
+                                                if (window.qingyuAPI) {
+                                                  void window.qingyuAPI.saveMediaAs({
+                                                    url: mediaUrl,
+                                                    filename: att.name || `file_${att.id}`,
+                                                  });
+                                                } else {
+                                                  window.open(
+                                                    mediaUrl,
+                                                    '_blank',
+                                                    'noopener,noreferrer',
+                                                  );
+                                                }
+                                              }}
+                                            >
+                                              <FileText size={15} />
+                                              <span>{att.name || `附件 ${att.id}`}</span>
+                                            </a>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </>
+                                )}
+                              </div>
+
+                              {!msg.revoked && !msg.pending && (
+                                <div className="msg-actions">
+                                  <button
+                                    type="button"
+                                    className="msg-action-btn"
+                                    onClick={() => setReplyTo(msg)}
+                                  >
+                                    <Reply
+                                      size={12}
+                                      style={{ verticalAlign: '-2px', marginRight: 2 }}
+                                    />
+                                    回复
+                                  </button>
+                                  {isMine && msg.seq > 0 && (
+                                    <button
+                                      type="button"
+                                      className="msg-action-btn"
+                                      onClick={() => void handleRevoke(msg)}
+                                    >
+                                      <RotateCcw
+                                        size={12}
+                                        style={{ verticalAlign: '-2px', marginRight: 2 }}
+                                      />
+                                      撤回
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 输入区（含待发送预览栏、录音条、表情包浮层） */}
+                <div className="composer-wrap" style={{ position: 'relative' }}>
+                  {showStickerPanel && (
+                    <StickerPanel
+                      api={api}
+                      stickers={stickers}
+                      onPickEmoji={(emoji) => setDraft((prev) => prev + emoji)}
+                      onSendSticker={(sticker) => void handleSendSticker(sticker)}
+                      onAddSticker={handleAddSticker}
+                      onDeleteSticker={handleDeleteSticker}
+                      onClose={() => setShowStickerPanel(false)}
+                    />
+                  )}
+
+                  {replyTo && (
+                    <div className="reply-banner">
+                      <span>
+                        回复 {replyTo.sender_nickname}：{replyTo.text || '[附件]'}
+                      </span>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ width: 24, height: 24 }}
+                        onClick={() => setReplyTo(null)}
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                  )}
+
+                  {pendingFiles.length > 0 && (
+                    <div className="pending-bar">
+                      {pendingFiles.map((item) => (
+                        <div key={item.localId} className="pending-chip">
+                          {item.previewUrl ? (
+                            <img src={item.previewUrl} alt={item.file.name} className="pending-thumb" />
+                          ) : (
+                            <FileText size={16} />
+                          )}
+                          <span
+                            style={{
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              maxWidth: 130,
+                            }}
+                          >
+                            {item.file.name}
+                          </span>
+                          <button
+                            type="button"
+                            className="pending-remove"
+                            title="移除"
+                            onClick={() => removePendingFile(item.localId)}
+                          >
+                            <X size={11} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {recording && (
+                    <div className="recording-bar">
+                      <span>正在录音... {recordSeconds}s</span>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ height: 30 }}
+                          onClick={() => stopVoiceRecording(true)}
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-primary"
+                          style={{ width: 'auto', height: 30, padding: '0 12px' }}
+                          onClick={() => stopVoiceRecording(false)}
+                        >
+                          <Square size={12} /> 停止并发送
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="composer-toolbar">
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <input
+                        ref={imageInputRef}
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          if (e.target.files) enqueueFiles(e.target.files, 'image');
+                          e.target.value = '';
+                        }}
+                      />
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        multiple
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          if (e.target.files) enqueueFiles(e.target.files, 'file');
+                          e.target.value = '';
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="表情与自定义表情包"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setShowStickerPanel((v) => !v);
+                        }}
+                      >
+                        <Smile size={18} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="添加图片（也支持拖入窗口或 Ctrl+V 粘贴）"
+                        disabled={uploading}
+                        onClick={() => imageInputRef.current?.click()}
+                      >
+                        <ImageIcon size={18} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="添加文件"
+                        disabled={uploading}
+                        onClick={() => fileInputRef.current?.click()}
+                      >
+                        <Paperclip size={18} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title={recording ? '停止并发送语音' : '录制语音消息'}
+                        disabled={uploading}
+                        onClick={() =>
+                          recording ? stopVoiceRecording(false) : void startVoiceRecording()
+                        }
+                      >
+                        <Mic size={18} color={recording ? 'var(--danger)' : undefined} />
+                      </button>
+                    </div>
+                    <div className="field-hint" style={{ margin: 0 }}>
+                      {uploading ? '正在上传...' : 'Enter 发送，Shift + Enter 换行，支持拖入文件'}
+                    </div>
+                  </div>
+
+                  <div className="composer-row">
+                    <textarea
+                      className="composer-textarea"
+                      placeholder={`发送消息给 ${activeRoom.title || activeRoom.id}...`}
+                      value={draft}
+                      onChange={(e) => setDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          void handleSendComposite();
+                        }
+                      }}
+                      onPaste={(e) => {
+                        const items = e.clipboardData?.items;
+                        if (!items) return;
+                        const pastedFiles: File[] = [];
+                        for (const item of Array.from(items)) {
+                          if (item.kind === 'file') {
+                            const f = item.getAsFile();
+                            if (f) pastedFiles.push(f);
+                          }
+                        }
+                        if (pastedFiles.length > 0) {
+                          e.preventDefault();
+                          enqueueFiles(pastedFiles);
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="send-btn"
+                      disabled={(!draft.trim() && pendingFiles.length === 0) || uploading}
+                      onClick={() => void handleSendComposite()}
+                    >
+                      <Send size={16} />
+                      <span>发送</span>
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </main>
+        </>
+      )}
+
+      {/* 消息气泡右键菜单 */}
+      {contextMenu && (
+        <div
+          className="context-menu"
+          style={{
+            left: Math.min(contextMenu.x, window.innerWidth - 170),
+            top: Math.min(contextMenu.y, window.innerHeight - 190),
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {contextMenu.msg.text && (
+            <button
+              type="button"
+              className="context-menu-item"
+              onClick={() => {
+                void navigator.clipboard?.writeText(contextMenu.msg.text);
+                onNotify('已复制文字');
+                setContextMenu(null);
+              }}
+            >
+              <Copy size={14} /> 复制文字
+            </button>
+          )}
+          <button
+            type="button"
+            className="context-menu-item"
+            onClick={() => {
+              setReplyTo(contextMenu.msg);
+              setContextMenu(null);
+            }}
+          >
+            <Reply size={14} /> 引用回复
+          </button>
+          {contextMenu.msg.attachments?.find((a) => a.kind === 'voice') && (
+            <button
+              type="button"
+              className="context-menu-item"
+              onClick={() => {
+                const voice = contextMenu.msg.attachments.find((a) => a.kind === 'voice');
+                if (voice) void handleTranscribe(voice.id);
+                setContextMenu(null);
+              }}
+            >
+              <FileText size={14} /> 语音转文字
+            </button>
+          )}
+          {contextMenu.msg.sender_uid === session.uid && contextMenu.msg.seq > 0 && (
+            <button
+              type="button"
+              className="context-menu-item danger"
+              onClick={() => {
+                void handleRevoke(contextMenu.msg);
+                setContextMenu(null);
+              }}
+            >
+              <RotateCcw size={14} /> 撤回消息
+            </button>
+          )}
+          <button
+            type="button"
+            className="context-menu-item danger"
+            onClick={() => {
+              handleLocalHideMessage(contextMenu.msg.id);
+              setContextMenu(null);
+            }}
+          >
+            <Trash2 size={14} /> 仅本地删除
+          </button>
+        </div>
+      )}
+
+      {/* 应用内图片全屏灯箱 */}
+      {lightbox && (
+        <ImageLightbox
+          src={lightbox.src}
+          filename={lightbox.filename}
+          onClose={() => setLightbox(null)}
           onNotify={onNotify}
         />
       )}
 
+      {/* 账号、外观与关于更新弹窗 */}
       {showSettings && (
         <SettingsModal
           api={api}
           server={server}
           user={session.user}
+          appVersion={appVersion}
+          prefs={prefs}
+          onPrefsChange={onPrefsChange}
           onClose={() => setShowSettings(false)}
           onUserUpdated={onUserUpdated}
           onLogout={() => {

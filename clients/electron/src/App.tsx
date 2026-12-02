@@ -6,13 +6,15 @@ import { performHandshake } from './services/api';
 import {
   clearHostSession,
   clearLastServer,
+  getAppPreferences,
   getHostSession,
   getLastServer,
   getServerHistory,
+  saveAppPreferences,
   saveHostSession,
   saveLastServer,
 } from './services/storage';
-import type { ServerProfile, SessionData, UserProfile } from './types';
+import type { AppPreferences, ServerProfile, SessionData, UserProfile } from './types';
 
 type AppStage = 'boot' | 'server' | 'auth' | 'chat';
 
@@ -22,7 +24,9 @@ export const App: React.FC = () => {
   const [session, setSession] = useState<SessionData | null>(null);
   const [history, setHistory] = useState<ServerProfile[]>([]);
   const [deviceName, setDeviceName] = useState('Windows PC');
+  const [appVersion, setAppVersion] = useState('2.3.0');
   const [isDev, setIsDev] = useState(false);
+  const [prefs, setPrefs] = useState<AppPreferences>({ theme: 'system', minimizeToTray: true });
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = useCallback((text: string) => {
@@ -30,6 +34,24 @@ export const App: React.FC = () => {
     window.setTimeout(() => {
       setToast((curr) => (curr === text ? null : curr));
     }, 3200);
+  }, []);
+
+  // 应用主题与托盘偏好
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', prefs.theme);
+    void window.qingyuAPI?.setMinimizeToTray(prefs.minimizeToTray);
+  }, [prefs]);
+
+  // 根据当前阶段动态切换独立登录小窗（540×620）与三栏聊天主窗口（1140×760）
+  useEffect(() => {
+    if (stage === 'boot') return;
+    const mode = stage === 'chat' ? 'main' : 'auth';
+    void window.qingyuAPI?.setWindowMode(mode);
+  }, [stage]);
+
+  const handlePrefsChange = useCallback((next: AppPreferences) => {
+    setPrefs(next);
+    void saveAppPreferences(next);
   }, []);
 
   useEffect(() => {
@@ -42,6 +64,7 @@ export const App: React.FC = () => {
           devFlag = Boolean(env.isDev);
           if (!cancelled) {
             setDeviceName(env.deviceName || 'Windows PC');
+            setAppVersion(env.appVersion || '2.3.0');
             setIsDev(devFlag);
           }
         } catch {
@@ -49,11 +72,13 @@ export const App: React.FC = () => {
         }
       }
 
-      const [lastServer, serverHistory] = await Promise.all([
+      const [savedPrefs, lastServer, serverHistory] = await Promise.all([
+        getAppPreferences(),
         getLastServer(),
         getServerHistory(),
       ]);
       if (cancelled) return;
+      setPrefs(savedPrefs);
       setHistory(serverHistory);
 
       if (!lastServer) {
@@ -72,7 +97,6 @@ export const App: React.FC = () => {
         setStage('auth');
       }
 
-      // 后台静默刷新一次握手配置（例如 register 开关变更）
       void performHandshake(lastServer.apiBase, devFlag)
         .then((fresh) => {
           if (!cancelled) {
@@ -147,7 +171,9 @@ export const App: React.FC = () => {
   if (stage === 'boot') {
     return (
       <div className="center-screen">
-        <div className="field-hint">正在启动青屿...</div>
+        <div className="auth-card" style={{ alignItems: 'center' }}>
+          <div className="field-hint">正在启动青屿...</div>
+        </div>
       </div>
     );
   }
@@ -176,6 +202,9 @@ export const App: React.FC = () => {
         <ChatLayout
           server={server}
           session={session}
+          appVersion={appVersion}
+          prefs={prefs}
+          onPrefsChange={handlePrefsChange}
           onUserUpdated={handleUserUpdated}
           onLogout={handleLogout}
           onSwitchServer={handleSwitchServer}

@@ -1,4 +1,11 @@
-import type { MessageDTO, RoomItem, ServerProfile, SessionData } from '../types';
+import type {
+  AppPreferences,
+  CustomStickerItem,
+  MessageDTO,
+  RoomItem,
+  ServerProfile,
+  SessionData,
+} from '../types';
 
 const GLOBAL_NS = '_global';
 
@@ -93,4 +100,60 @@ export async function saveCachedMessages(
   // 每个房间本地保留最近 1000 条消息，保证 0ms 首屏秒开与低磁盘占用
   const trimmed = messages.length > 1000 ? messages.slice(-1000) : messages;
   await rawSet(hostNamespace(host), `msgs_${roomId}`, trimmed);
+}
+
+// ---- 外观与桌面偏好 ----
+
+const DEFAULT_PREFS: AppPreferences = {
+  theme: 'system',
+  minimizeToTray: true,
+};
+
+export async function getAppPreferences(): Promise<AppPreferences> {
+  const saved = await rawGet<Partial<AppPreferences>>(GLOBAL_NS, 'app_prefs');
+  return {
+    theme: saved?.theme === 'light' || saved?.theme === 'dark' ? saved.theme : 'system',
+    minimizeToTray: typeof saved?.minimizeToTray === 'boolean' ? saved.minimizeToTray : true,
+  };
+}
+
+export async function saveAppPreferences(prefs: AppPreferences): Promise<void> {
+  await rawSet(GLOBAL_NS, 'app_prefs', { ...DEFAULT_PREFS, ...prefs });
+}
+
+// ---- 自定义表情包（按 host 隔离） ----
+
+export async function getCustomStickers(host: string): Promise<CustomStickerItem[]> {
+  return (await rawGet<CustomStickerItem[]>(hostNamespace(host), 'custom_stickers')) ?? [];
+}
+
+export async function saveCustomStickers(
+  host: string,
+  stickers: CustomStickerItem[],
+): Promise<void> {
+  await rawSet(hostNamespace(host), 'custom_stickers', stickers);
+}
+
+// ---- 仅本地隐藏删除的消息 ID（按 host 隔离） ----
+
+export async function getHiddenMessageIds(host: string): Promise<string[]> {
+  return (await rawGet<string[]>(hostNamespace(host), 'hidden_msgs')) ?? [];
+}
+
+export async function saveHiddenMessageIds(host: string, ids: string[]): Promise<void> {
+  const trimmed = ids.length > 2000 ? ids.slice(-2000) : ids;
+  await rawSet(hostNamespace(host), 'hidden_msgs', trimmed);
+}
+
+// ---- 语音转文字结果缓存（按 host 隔离） ----
+
+export async function getTranscriptCache(host: string): Promise<Record<string, string>> {
+  return (await rawGet<Record<string, string>>(hostNamespace(host), 'voice_transcripts')) ?? {};
+}
+
+export async function saveTranscriptCache(
+  host: string,
+  cache: Record<string, string>,
+): Promise<void> {
+  await rawSet(hostNamespace(host), 'voice_transcripts', cache);
 }

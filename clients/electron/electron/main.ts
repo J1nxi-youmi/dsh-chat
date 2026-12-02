@@ -1,9 +1,23 @@
-import { app, BrowserWindow, ipcMain, Notification, shell, Menu } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Notification,
+  shell,
+  Tray,
+} from 'electron';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
 let mainWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let isQuitting = false;
+let minimizeToTray = true;
+let currentWindowMode: 'auth' | 'main' = 'auth';
 
 function resolveResourcePath(filename: string): string {
   if (app.isPackaged) {
@@ -62,18 +76,82 @@ function deleteJsonFile(namespace: string, key: string): boolean {
   }
 }
 
+function showMainWindow(): void {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function applyWindowMode(mode: 'auth' | 'main'): void {
+  if (!mainWindow) return;
+  if (currentWindowMode === mode) return;
+  currentWindowMode = mode;
+
+  if (mode === 'auth') {
+    if (mainWindow.isMaximized()) mainWindow.unmaximize();
+    mainWindow.setMinimumSize(460, 560);
+    mainWindow.setSize(540, 620, false);
+    mainWindow.setResizable(false);
+    mainWindow.center();
+  } else {
+    mainWindow.setResizable(true);
+    mainWindow.setMinimumSize(860, 580);
+    mainWindow.setSize(1140, 760, false);
+    mainWindow.center();
+  }
+}
+
+function createTray(): void {
+  if (tray) return;
+  const icoPath = resolveResourcePath('app_icon.ico');
+  const pngPath = resolveResourcePath('app_icon.png');
+  const iconFile = fs.existsSync(icoPath) ? icoPath : fs.existsSync(pngPath) ? pngPath : '';
+  const trayIcon = iconFile ? nativeImage.createFromPath(iconFile) : nativeImage.createEmpty();
+
+  tray = new Tray(trayIcon);
+  tray.setToolTip('青屿');
+
+  const contextMenu = Menu.buildFromTemplate([
+    {
+      label: '打开青屿',
+      click: () => showMainWindow(),
+    },
+    { type: 'separator' },
+    {
+      label: '退出青屿',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+
+  tray.setContextMenu(contextMenu);
+  tray.on('click', () => showMainWindow());
+  tray.on('double-click', () => showMainWindow());
+}
+
 function createWindow(): void {
+  const savedPrefs = readJsonFile('_global', 'app_prefs') as { minimizeToTray?: boolean } | null;
+  if (savedPrefs && typeof savedPrefs.minimizeToTray === 'boolean') {
+    minimizeToTray = savedPrefs.minimizeToTray;
+  }
+
   const iconPath = resolveResourcePath('app_icon.ico');
   const appIconExists = fs.existsSync(iconPath);
 
+  currentWindowMode = 'auth';
   mainWindow = new BrowserWindow({
-    width: 1120,
-    height: 760,
-    minWidth: 820,
+    width: 540,
+    height: 620,
+    minWidth: 460,
     minHeight: 560,
+    resizable: false,
+    center: true,
     title: '青屿',
     icon: appIconExists ? iconPath : undefined,
-    backgroundColor: '#f4f7f7',
+    backgroundColor: '#f3f7f7',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -90,6 +168,13 @@ function createWindow(): void {
       void shell.openExternal(url);
     }
     return { action: 'deny' };
+  });
+
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && minimizeToTray && currentWindowMode === 'main') {
+      event.preventDefault();
+      mainWindow?.hide();
+    }
   });
 
   const devUrl = process.env.VITE_DEV_SERVER_URL;
@@ -109,10 +194,11 @@ if (!gotSingleInstanceLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
+    showMainWindow();
+  });
+
+  app.on('before-quit', () => {
+    isQuitting = true;
   });
 
   app.whenReady().then(() => {
@@ -120,10 +206,13 @@ if (!gotSingleInstanceLock) {
       app.setAppUserModelId('com.dsh.qingyu');
     }
     createWindow();
+    createTray();
 
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         createWindow();
+      } else {
+        showMainWindow();
       }
     });
   });
@@ -156,8 +245,20 @@ ipcMain.handle('qingyu:get-env', () => {
   };
 });
 
+ipcMain.handle('qingyu:set-window-mode', (_event, mode: 'auth' | 'main') => {
+  if (mode === 'auth' || mode === 'main') {
+    applyWindowMode(mode);
+  }
+  return true;
+});
+
+ipcMain.handle('qingyu:set-minimize-to-tray', (_event, enabled: boolean) => {
+  minimizeToTray = Boolean(enabled);
+  return true;
+});
+
 ipcMain.handle('qingyu:is-focused', () => {
-  return Boolean(mainWindow && mainWindow.isFocused() && !mainWindow.isMinimized());
+  return Boolean(mainWindow && mainWindow.isVisible() && mainWindow.isFocused() && !mainWindow.isMinimized());
 });
 
 ipcMain.handle('qingyu:open-external', (_event, url: string) => {
@@ -166,6 +267,30 @@ ipcMain.handle('qingyu:open-external', (_event, url: string) => {
   }
   return Promise.resolve();
 });
+
+ipcMain.handle(
+  'qingyu:save-media-as',
+  async (_event, payload: { url: string; filename?: string }) => {
+    if (!mainWindow || !payload?.url) return { ok: false, canceled: true };
+    const defaultName = (payload.filename || 'qingyu-image.png').replace(/[<>:"/\\|?*]/g, '_');
+    const result = await dialog.showSaveDialog(mainWindow, {
+      title: '另存为',
+      defaultPath: path.join(app.getPath('downloads'), defaultName),
+    });
+    if (result.canceled || !result.filePath) {
+      return { ok: false, canceled: true };
+    }
+    try {
+      const res = await fetch(payload.url);
+      if (!res.ok) return { ok: false, error: `下载失败 (${res.status})` };
+      const arrayBuf = await res.arrayBuffer();
+      fs.writeFileSync(result.filePath, Buffer.from(arrayBuf));
+      return { ok: true, filePath: result.filePath };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : '保存失败' };
+    }
+  },
+);
 
 ipcMain.handle(
   'qingyu:notify',
@@ -178,13 +303,9 @@ ipcMain.handle(
       icon: fs.existsSync(iconPng) ? iconPng : undefined,
     });
     n.on('click', () => {
-      if (mainWindow) {
-        if (mainWindow.isMinimized()) mainWindow.restore();
-        mainWindow.show();
-        mainWindow.focus();
-        if (payload.roomId) {
-          mainWindow.webContents.send('qingyu:notification-click', { roomId: payload.roomId });
-        }
+      showMainWindow();
+      if (mainWindow && payload.roomId) {
+        mainWindow.webContents.send('qingyu:notification-click', { roomId: payload.roomId });
       }
     });
     n.show();

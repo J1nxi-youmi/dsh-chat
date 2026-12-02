@@ -105,6 +105,7 @@
 |---|---|---|---|
 | `POST /api/media?kind=image&name=a.png&duration=0` | 上传附件（`image` ≤ 10MB，`voice`/`file`/`video` ≤ 20MB，支持 raw 或 multipart） | 二进制或表单文件 | `201`: `{ "ok": true, "id", "sha256", "kind", "name", "mime", "size", "duration", "url": "/api/media/<id>", "created_at" }` |
 | `GET /api/media/:id` | 鉴权下载/预览附件（支持 Header Token 或 `?token=`） | 路径 `:id` | `200`: 文件二进制流 |
+| `POST /api/transcribe` | 鉴权语音转文字（需配置 `STT_API_URL` 或 `ASR_COMMAND`） | `{ "id": "med_..." }` | `200`: `{ "ok": true, "id", "text" }` |
 
 ---
 

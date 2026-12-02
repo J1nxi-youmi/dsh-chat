@@ -30,6 +30,7 @@ import {
 import { HandshakeHandler } from './src/handshake.js';
 import { HttpError, readJsonBody, sendJson } from './src/http-utils.js';
 import { handleServeMedia, handleUploadMedia } from './src/media.js';
+import { handleTranscribeMedia } from './src/transcribe.js';
 import {
   appendMessage,
   fetchSince,
@@ -302,6 +303,12 @@ export function createQingyuServer({
       if (method === 'GET' && mediaGetMatch) {
         const mediaId = decodeURIComponent(mediaGetMatch[1]);
         return handleServeMedia(db, mediaId, uploadsDir, res);
+      }
+
+      if (method === 'POST' && pathname === '/api/transcribe') {
+        const body = await readJsonBody(req);
+        const result = await handleTranscribeMedia(db, uploadsDir, body);
+        return sendJson(res, 200, result);
       }
 
       throw new HttpError(404, 'Not Found');

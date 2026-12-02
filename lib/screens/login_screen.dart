@@ -11,12 +11,14 @@ class LoginScreen extends StatefulWidget {
     required this.storage,
     required this.onLoginSuccess,
     required this.onSwitchServer,
+    this.noticeMessage,
   });
 
   final QingyuBackend backend;
   final HostAuthStorage storage;
   final ValueChanged<AuthSession> onLoginSuccess;
   final VoidCallback onSwitchServer;
+  final String? noticeMessage;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -37,6 +39,15 @@ class _LoginScreenState extends State<LoginScreen> {
   void initState() {
     super.initState();
     _loadHostCachedAuth();
+    final notice = widget.noticeMessage;
+    if (notice != null && notice.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(notice)),
+        );
+      });
+    }
   }
 
   Future<void> _loadHostCachedAuth() async {

@@ -1,0 +1,16 @@
+{
+  "name": "qingyu-server",
+  "version": "1.0.0",
+  "description": "青屿（Qingyu IM）Node.js 22 自托管后端服务",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node index.mjs",
+    "cli": "node cli.mjs",
+    "reset-password": "node cli.mjs reset-password",
+    "create-invite": "node cli.mjs create-invite"
+  }
+}

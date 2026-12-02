@@ -106,6 +106,7 @@ class _QingyuRootShell extends StatefulWidget {
 class _QingyuRootShellState extends State<_QingyuRootShell> {
   _AppStage _stage = _AppStage.handshake;
   QingyuBackend? _backend;
+  String? _loginNotice;
 
   @override
   void dispose() {
@@ -122,17 +123,22 @@ class _QingyuRootShellState extends State<_QingyuRootShell> {
     final backend = HttpQingyuBackend(serverInfo: serverInfo);
     setState(() {
       _replaceBackend(backend);
+      _loginNotice = null;
       _stage = _AppStage.login;
     });
   }
 
   void _handleLoginSuccess(AuthSession session) {
-    setState(() => _stage = _AppStage.home);
+    setState(() {
+      _loginNotice = null;
+      _stage = _AppStage.home;
+    });
   }
 
   void _handleSwitchServer() {
     setState(() {
       _replaceBackend(null);
+      _loginNotice = null;
       _stage = _AppStage.handshake;
     });
   }
@@ -143,7 +149,21 @@ class _QingyuRootShellState extends State<_QingyuRootShell> {
     await backend.logout();
     await widget.storage.clearAuth(backend.serverInfo.host);
     if (!mounted) return;
-    setState(() => _stage = _AppStage.login);
+    setState(() {
+      _loginNotice = null;
+      _stage = _AppStage.login;
+    });
+  }
+
+  Future<void> _handlePasswordChanged() async {
+    final backend = _backend;
+    if (backend == null) return;
+    await widget.storage.clearAuth(backend.serverInfo.host);
+    if (!mounted) return;
+    setState(() {
+      _loginNotice = '密码已修改，请重新登录';
+      _stage = _AppStage.login;
+    });
   }
 
   @override
@@ -155,10 +175,14 @@ class _QingyuRootShellState extends State<_QingyuRootShell> {
           onHandshakeSuccess: _handleHandshakeSuccess,
         ),
       _AppStage.login => LoginScreen(
+          key: ValueKey<String>(
+            '${_backend!.serverInfo.host}_${_loginNotice ?? ''}',
+          ),
           backend: _backend!,
           storage: widget.storage,
           onLoginSuccess: _handleLoginSuccess,
           onSwitchServer: _handleSwitchServer,
+          noticeMessage: _loginNotice,
         ),
       _AppStage.home => HomeShell(
           backend: _backend!,
@@ -166,6 +190,7 @@ class _QingyuRootShellState extends State<_QingyuRootShell> {
           themeController: widget.themeController,
           onSwitchServer: _handleSwitchServer,
           onLogout: _handleLogout,
+          onPasswordChanged: _handlePasswordChanged,
         ),
     };
   }

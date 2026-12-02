@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../backend/qingyu_backend.dart';
 import '../models/models.dart';
 import '../widgets/message_search_dialog.dart';
+import '../widgets/user_avatar.dart';
 
 final RegExp _urlPattern = RegExp(r'https?://[^\s<>"]+', caseSensitive: false);
 final RegExp _quotePrefixPattern = RegExp(r'^> ([^\n]+)\n\n');
@@ -520,53 +521,83 @@ class _ChatPaneState extends State<ChatPane> {
     final bubbleColor =
         isMine ? colors.primaryContainer : colors.surfaceContainerHigh;
     final textColor = isMine ? colors.onPrimaryContainer : colors.onSurface;
+    final avatarUrl = widget.backend.resolveMediaUrl(
+      msg.senderAvatarUrl ??
+          (isMine ? widget.backend.currentProfile?.avatarUrl : null),
+    );
+    final senderLabel = isMine
+        ? (widget.backend.currentProfile?.displayName ?? msg.senderName)
+        : msg.senderName;
+
+    final avatar = Padding(
+      padding: const EdgeInsets.only(top: 18),
+      child: QingyuAvatar(imageUrl: avatarUrl, size: 34),
+    );
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Column(
-        crossAxisAlignment:
-            isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      child: Row(
+        mainAxisAlignment:
+            isMine ? MainAxisAlignment.end : MainAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-            child: Text(
-              '${msg.senderName} · ${_formatTime(msg.createdAt)} · #${msg.seq}',
-              style: theme.textTheme.labelSmall?.copyWith(
-                color: colors.onSurfaceVariant,
-              ),
-            ),
-          ),
-          GestureDetector(
-            onLongPressStart: (details) =>
-                _handleBubbleMenu(msg, details.globalPosition),
-            onSecondaryTapDown: (details) =>
-                _handleBubbleMenu(msg, details.globalPosition),
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: MediaQuery.sizeOf(context).width * 0.72,
-              ),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
-                ),
-                decoration: BoxDecoration(
-                  color: bubbleColor,
-                  border: highlighted
-                      ? Border.all(color: colors.primary, width: 1.8)
-                      : null,
-                  borderRadius: BorderRadius.only(
-                    topLeft: const Radius.circular(16),
-                    topRight: const Radius.circular(16),
-                    bottomLeft: Radius.circular(isMine ? 16 : 4),
-                    bottomRight: Radius.circular(isMine ? 4 : 16),
+          if (!isMine) ...[
+            avatar,
+            const SizedBox(width: 8),
+          ],
+          Flexible(
+            child: Column(
+              crossAxisAlignment:
+                  isMine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  child: Text(
+                    '$senderLabel · ${_formatTime(msg.createdAt)} · #${msg.seq}',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: colors.onSurfaceVariant,
+                    ),
                   ),
                 ),
-                child: _buildFormattedText(theme, colors, msg, textColor),
-              ),
+                GestureDetector(
+                  onLongPressStart: (details) =>
+                      _handleBubbleMenu(msg, details.globalPosition),
+                  onSecondaryTapDown: (details) =>
+                      _handleBubbleMenu(msg, details.globalPosition),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxWidth: MediaQuery.sizeOf(context).width * 0.68,
+                    ),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: bubbleColor,
+                        border: highlighted
+                            ? Border.all(color: colors.primary, width: 1.8)
+                            : null,
+                        borderRadius: BorderRadius.only(
+                          topLeft: const Radius.circular(16),
+                          topRight: const Radius.circular(16),
+                          bottomLeft: Radius.circular(isMine ? 16 : 4),
+                          bottomRight: Radius.circular(isMine ? 4 : 16),
+                        ),
+                      ),
+                      child: _buildFormattedText(theme, colors, msg, textColor),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
+          if (isMine) ...[
+            const SizedBox(width: 8),
+            avatar,
+          ],
         ],
       ),
     );

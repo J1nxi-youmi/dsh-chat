@@ -1,25 +1,51 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
-import '../models/models.dart';
+import '../backend/qingyu_backend.dart';
 import '../theme/qingyu_theme.dart';
+import '../widgets/change_password_dialog.dart';
+import '../widgets/profile_dialog.dart';
+import '../widgets/user_avatar.dart';
 
-class SettingsScreen extends StatelessWidget {
+class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
-    required this.serverInfo,
-    required this.session,
+    required this.backend,
     required this.appVersion,
     required this.themeController,
     required this.onSwitchServer,
     required this.onLogout,
+    required this.onPasswordChanged,
   });
 
-  final ServerInfo serverInfo;
-  final AuthSession? session;
+  final QingyuBackend backend;
   final String appVersion;
   final ThemeModeController themeController;
   final VoidCallback onSwitchServer;
   final Future<void> Function() onLogout;
+  final Future<void> Function() onPasswordChanged;
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  StreamSubscription<void>? _subscription;
+
+  @override
+  void initState() {
+    super.initState();
+    _subscription = widget.backend.updates.listen((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    super.dispose();
+  }
 
   String _themeModeLabel(ThemeMode mode) {
     return switch (mode) {
@@ -30,7 +56,7 @@ class SettingsScreen extends StatelessWidget {
   }
 
   Future<void> _pickThemeMode(BuildContext context) async {
-    final current = themeController.value;
+    final current = widget.themeController.value;
     final selected = await showModalBottomSheet<ThemeMode>(
       context: context,
       showDragHandle: true,
@@ -64,7 +90,31 @@ class SettingsScreen extends StatelessWidget {
       },
     );
     if (selected != null) {
-      await themeController.setMode(selected);
+      await widget.themeController.setMode(selected);
+    }
+  }
+
+  Future<void> _openProfileDialog() async {
+    final updated = await showDialog<bool>(
+      context: context,
+      builder: (_) => ProfileDialog(backend: widget.backend),
+    );
+    if (updated == true && mounted) {
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('个人资料已更新')),
+      );
+    }
+  }
+
+  Future<void> _openChangePasswordDialog() async {
+    final changed = await showDialog<bool>(
+      context: context,
+      builder: (_) => ChangePasswordDialog(backend: widget.backend),
+    );
+    if (changed == true && mounted) {
+      Navigator.of(context).pop();
+      await widget.onPasswordChanged();
     }
   }
 
@@ -72,6 +122,14 @@ class SettingsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final serverInfo = widget.backend.serverInfo;
+    final session = widget.backend.currentSession;
+    final profile = widget.backend.currentProfile;
+    final displayName =
+        profile?.displayName ?? session?.displayName ?? session?.uid ?? '未登录';
+    final avatarUrl = widget.backend.resolveMediaUrl(
+      profile?.avatarUrl ?? session?.avatarUrl,
+    );
 
     return Scaffold(
       appBar: AppBar(title: const Text('设置')),
@@ -82,6 +140,27 @@ class SettingsScreen extends StatelessWidget {
           child: ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
             children: [
+              Card(
+                elevation: 0,
+                color: colors.surfaceContainerLow,
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  leading: QingyuAvatar(imageUrl: avatarUrl, size: 50),
+                  title: Text(
+                    displayName,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  subtitle: Text('UID: ${session?.uid ?? '-'} · 点击编辑昵称与头像'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: _openProfileDialog,
+                ),
+              ),
+              const SizedBox(height: 14),
               Card(
                 elevation: 0,
                 color: colors.surfaceContainerLow,
@@ -96,9 +175,11 @@ class SettingsScreen extends StatelessWidget {
                     ),
                     const Divider(height: 1),
                     ListTile(
-                      leading: const Icon(Icons.person_outline_rounded),
-                      title: const Text('当前账号 UID'),
-                      subtitle: Text(session?.uid ?? '未登录'),
+                      leading: const Icon(Icons.lock_reset_rounded),
+                      title: const Text('修改密码'),
+                      subtitle: const Text('修改当前服务器账号的登录密码'),
+                      trailing: const Icon(Icons.chevron_right_rounded),
+                      onTap: _openChangePasswordDialog,
                     ),
                   ],
                 ),
@@ -110,7 +191,7 @@ class SettingsScreen extends StatelessWidget {
                 child: Column(
                   children: [
                     ValueListenableBuilder<ThemeMode>(
-                      valueListenable: themeController,
+                      valueListenable: widget.themeController,
                       builder: (context, mode, _) => ListTile(
                         leading: const Icon(Icons.palette_outlined),
                         title: const Text('界面外观'),
@@ -123,7 +204,7 @@ class SettingsScreen extends StatelessWidget {
                     ListTile(
                       leading: const Icon(Icons.info_outline_rounded),
                       title: const Text('应用版本'),
-                      subtitle: Text('青屿 v$appVersion'),
+                      subtitle: Text('青屿 v${widget.appVersion}'),
                     ),
                   ],
                 ),
@@ -132,7 +213,7 @@ class SettingsScreen extends StatelessWidget {
               OutlinedButton.icon(
                 onPressed: () {
                   Navigator.of(context).pop();
-                  onSwitchServer();
+                  widget.onSwitchServer();
                 },
                 icon: const Icon(Icons.swap_horiz_rounded),
                 label: const Text('切换服务器'),
@@ -144,7 +225,7 @@ class SettingsScreen extends StatelessWidget {
               FilledButton.tonalIcon(
                 onPressed: () async {
                   Navigator.of(context).pop();
-                  await onLogout();
+                  await widget.onLogout();
                 },
                 icon: Icon(Icons.logout_rounded, color: colors.error),
                 label: Text(

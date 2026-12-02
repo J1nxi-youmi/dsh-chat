@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import '../backend/qingyu_backend.dart';
 import '../models/models.dart';
 import '../theme/qingyu_theme.dart';
+import '../widgets/profile_dialog.dart';
+import '../widgets/user_avatar.dart';
 import 'chat_screen.dart';
 import 'settings_screen.dart';
 
@@ -17,6 +19,7 @@ class HomeShell extends StatefulWidget {
     required this.themeController,
     required this.onSwitchServer,
     required this.onLogout,
+    required this.onPasswordChanged,
   });
 
   final QingyuBackend backend;
@@ -24,6 +27,7 @@ class HomeShell extends StatefulWidget {
   final ThemeModeController themeController;
   final VoidCallback onSwitchServer;
   final Future<void> Function() onLogout;
+  final Future<void> Function() onPasswordChanged;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -39,10 +43,17 @@ class _HomeShellState extends State<HomeShell> {
   @override
   void initState() {
     super.initState();
-    _loadConversations();
+    _loadInitial();
     _subscription = widget.backend.updates.listen((_) {
       _loadConversations(silent: true);
     });
+  }
+
+  Future<void> _loadInitial() async {
+    try {
+      await widget.backend.fetchProfile();
+    } catch (_) {}
+    await _loadConversations();
   }
 
   @override
@@ -78,16 +89,26 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  Future<void> _openProfile() async {
+    final updated = await showDialog<bool>(
+      context: context,
+      builder: (_) => ProfileDialog(backend: widget.backend),
+    );
+    if (updated == true && mounted) {
+      setState(() {});
+    }
+  }
+
   void _openSettings() {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => SettingsScreen(
-          serverInfo: widget.backend.serverInfo,
-          session: widget.backend.currentSession,
+          backend: widget.backend,
           appVersion: widget.appVersion,
           themeController: widget.themeController,
           onSwitchServer: widget.onSwitchServer,
           onLogout: widget.onLogout,
+          onPasswordChanged: widget.onPasswordChanged,
         ),
       ),
     );
@@ -164,17 +185,45 @@ class _HomeShellState extends State<HomeShell> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final server = widget.backend.serverInfo;
-    final uid = widget.backend.currentSession?.uid ?? '';
+    final profile = widget.backend.currentProfile;
+    final session = widget.backend.currentSession;
+    final displayName =
+        profile?.displayName ?? session?.displayName ?? session?.uid ?? '';
+    final avatarUrl = widget.backend.resolveMediaUrl(
+      profile?.avatarUrl ?? session?.avatarUrl,
+    );
 
     return AppBar(
-      title: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      titleSpacing: 12,
+      title: Row(
         children: [
-          const Text('青屿'),
-          Text(
-            uid.isEmpty ? server.name : '${server.name} · UID $uid',
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: colors.onSurfaceVariant,
+          Tooltip(
+            message: '编辑个人资料',
+            child: InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: _openProfile,
+              child: QingyuAvatar(imageUrl: avatarUrl, size: 34),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  displayName.isEmpty ? '青屿' : displayName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  server.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -246,6 +295,7 @@ class _HomeShellState extends State<HomeShell> {
           final conv = _conversations[index];
           final isGroup = conv.type == ConversationType.group;
           final selected = isDesktop && conv.id == _selectedId;
+          final convAvatar = widget.backend.resolveMediaUrl(conv.avatarUrl);
 
           return ListTile(
             selected: selected,
@@ -254,7 +304,11 @@ class _HomeShellState extends State<HomeShell> {
               horizontal: 16,
               vertical: 6,
             ),
-            leading: _buildAvatar(colors, isGroup),
+            leading: QingyuAvatar(
+              imageUrl: convAvatar,
+              size: 44,
+              isGroup: isGroup,
+            ),
             title: Row(
               children: [
                 Expanded(
@@ -313,31 +367,6 @@ class _HomeShellState extends State<HomeShell> {
             },
           );
         },
-      ),
-    );
-  }
-
-  Widget _buildAvatar(ColorScheme colors, bool isGroup) {
-    if (isGroup) {
-      return CircleAvatar(
-        radius: 22,
-        backgroundColor: colors.tertiaryContainer,
-        foregroundColor: colors.onTertiaryContainer,
-        child: const Icon(Icons.groups_rounded),
-      );
-    }
-    return ClipOval(
-      child: Image.asset(
-        'assets/avatar.png',
-        width: 44,
-        height: 44,
-        fit: BoxFit.cover,
-        errorBuilder: (_, _, _) => CircleAvatar(
-          radius: 22,
-          backgroundColor: colors.primaryContainer,
-          foregroundColor: colors.onPrimaryContainer,
-          child: const Icon(Icons.person_rounded),
-        ),
       ),
     );
   }

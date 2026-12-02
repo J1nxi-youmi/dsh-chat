@@ -72,6 +72,9 @@
 | `GET /api/rooms` | 获取当前用户的会话列表（含未读数与最后一条预览） | 无 | `200`: `{ "items": [{ "id", "type", "title", "avatar_url", "peer_uid", "my_role", "last_seq", "read_seq", "unread_count", "last_message", "updated_at" }] }` |
 | `POST /api/rooms/dm` | 创建或获取私聊 `dm:<u1>_<u2>` | `{ "target_uid" }` | `200/201`: `{ "id", "type": "dm", "created" }` |
 | `POST /api/rooms/group` | 创建群聊 `group:<gid>`（GID 从 `100001` 起） | `{ "title", "member_uids?": [10002] }` | `201`: `{ "id", "gid", "type": "group", "title", "member_uids" }` |
+| `GET /api/rooms/:roomId/members` | 获取会话/群聊成员列表 | 无 | `200`: `{ "room_id", "type", "title", "items": [{ "uid", "nickname", "avatar_url", "user_role", "role", "joined_at" }] }` |
+| `POST /api/rooms/:roomId/members` | 向已有群聊添加成员 | `{ "member_uids": [10002, 90001] }` | `200`: `{ "ok": true, "room_id", "added_uids", "items": [...] }` |
+| `DELETE /api/rooms/:roomId/members/:uid` | 群主移出成员或成员主动退群 | 路径 `:uid` | `200`: `{ "ok": true, "room_id", "removed_uid" }` |
 | `POST /api/rooms/:roomId/read` | 推进已读游标并 WS 广播 `read.sync` | `{ "read_seq" }` | `200`: `{ "ok": true, "room_id", "uid", "read_seq" }` |
 | `POST /api/rooms/:roomId/messages` | 幂等写入消息（`client_msg_id` 必填），自动广播 `msg.new` | `{ "client_msg_id", "text", "reply_to_id?", "attachments?": [{ "id", "kind" }] }` | `201`（重发幂等返回 `200`）: `{ "ok": true, "seq", "duplicated", "message" }` |
 | `GET /api/rooms/:roomId/messages` | `fetchSince` 增量拉取 | Query `since_seq=0&limit=100` | `200`: `{ "items": [MessageDTO], "has_more": boolean }` |

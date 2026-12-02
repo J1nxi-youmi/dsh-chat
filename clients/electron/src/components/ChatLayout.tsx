@@ -51,9 +51,11 @@ import type {
 } from '../types';
 import { Avatar } from './Avatar';
 import { ContactsView } from './ContactsView';
+import { GroupMembersModal } from './GroupMembersModal';
 import { ImageLightbox } from './ImageLightbox';
 import { SettingsModal } from './SettingsModal';
 import { StickerPanel } from './StickerPanel';
+import { UserProfileModal } from './UserProfileModal';
 import { VoiceBubble } from './VoiceBubble';
 
 interface ChatLayoutProps {
@@ -200,6 +202,12 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [roomContextMenu, setRoomContextMenu] = useState<RoomContextMenuState | null>(null);
   const [showSettings, setShowSettings] = useState(false);
+  const [showGroupMembers, setShowGroupMembers] = useState(false);
+  const [profileModal, setProfileModal] = useState<{
+    uid: number;
+    name?: string;
+    avatar?: string;
+  } | null>(null);
   const [pendingFriendCount, setPendingFriendCount] = useState(0);
 
   // 语音录制状态
@@ -514,7 +522,10 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
           );
           setRooms((prev) =>
             prev.map((r) =>
-              r.id === event.room_id && r.last_message?.id === event.id
+              r.id === event.room_id &&
+              r.last_message &&
+              typeof r.last_message !== 'string' &&
+              r.last_message.id === event.id
                 ? { ...r, last_message: { ...r.last_message, revoked: true, text: '' } }
                 : r,
             ),
@@ -1050,17 +1061,18 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
               ) : (
                 filteredRooms.map((room) => {
                   const last = room.last_message;
-                  const attKind = last?.attachments?.[0]?.kind;
                   const preview = !last
                     ? '暂无消息'
-                    : last.revoked
-                      ? '已撤回一条消息'
-                      : last.text ||
-                        (attKind === 'voice'
-                          ? '[语音]'
-                          : attKind === 'image'
-                            ? '[图片]'
-                            : '[附件]');
+                    : typeof last === 'string'
+                      ? last
+                      : last.revoked
+                        ? '已撤回一条消息'
+                        : last.text ||
+                          (last.attachments?.[0]?.kind === 'voice'
+                            ? '[语音]'
+                            : last.attachments?.[0]?.kind === 'image'
+                              ? '[图片]'
+                              : '[附件]');
                   return (
                     <button
                       key={room.id}
@@ -1131,7 +1143,22 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
             ) : (
               <>
                 <header className="chat-header">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <button
+                    type="button"
+                    style={{ display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left' }}
+                    title={activeRoom.type === 'group' ? '点击查看与管理群成员' : '点击查看对方资料'}
+                    onClick={() => {
+                      if (activeRoom.type === 'group') {
+                        setShowGroupMembers(true);
+                      } else if (activeRoom.peer_uid) {
+                        setProfileModal({
+                          uid: activeRoom.peer_uid,
+                          name: activeRoom.title,
+                          avatar: activeRoom.avatar_url,
+                        });
+                      }
+                    }}
+                  >
                     <Avatar
                       name={activeRoom.title}
                       src={api.resolveUrl(activeRoom.avatar_url)}
@@ -1143,7 +1170,7 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
                         {activeRoom.type === 'group' ? '群聊' : '私聊'} · {activeRoom.id}
                       </div>
                     </div>
-                  </div>
+                  </button>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     {showMsgSearch && (
@@ -1167,6 +1194,16 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
                     >
                       <Search size={18} />
                     </button>
+                    {activeRoom.type === 'group' && (
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="查看与添加群成员"
+                        onClick={() => setShowGroupMembers(true)}
+                      >
+                        <Users size={18} />
+                      </button>
+                    )}
                   </div>
                 </header>
 
@@ -1200,11 +1237,24 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
                               highlightMsgId === msg.id ? 'highlight' : ''
                             }`}
                           >
-                            <Avatar
-                              name={msg.sender_nickname || String(msg.sender_uid)}
-                              src={api.resolveUrl(msg.sender_avatar_url)}
-                              size={34}
-                            />
+                            <button
+                              type="button"
+                              style={{ padding: 0 }}
+                              title="查看用户资料"
+                              onClick={() =>
+                                setProfileModal({
+                                  uid: msg.sender_uid,
+                                  name: msg.sender_nickname,
+                                  avatar: msg.sender_avatar_url,
+                                })
+                              }
+                            >
+                              <Avatar
+                                name={msg.sender_nickname || String(msg.sender_uid)}
+                                src={api.resolveUrl(msg.sender_avatar_url)}
+                                size={34}
+                              />
+                            </button>
                             <div className="msg-content-col">
                               <div className="msg-meta">
                                 <span>{msg.sender_nickname || `UID ${msg.sender_uid}`}</span>
@@ -1657,6 +1707,39 @@ export const ChatLayout: React.FC<ChatLayoutProps> = ({
           src={lightbox.src}
           filename={lightbox.filename}
           onClose={() => setLightbox(null)}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* 群成员查看与管理弹窗 */}
+      {showGroupMembers && activeRoom && activeRoom.type === 'group' && (
+        <GroupMembersModal
+          api={api}
+          room={activeRoom}
+          myUid={session.uid}
+          onClose={() => setShowGroupMembers(false)}
+          onViewUser={(uid, name, avatar) => {
+            setShowGroupMembers(false);
+            setProfileModal({ uid, name, avatar });
+          }}
+          onLeftGroup={(leftRoomId) => {
+            if (activeRoomId === leftRoomId) setActiveRoomId(null);
+            void refreshRooms();
+          }}
+          onNotify={onNotify}
+        />
+      )}
+
+      {/* 好友/用户资料弹窗 */}
+      {profileModal && (
+        <UserProfileModal
+          api={api}
+          uid={profileModal.uid}
+          myUid={session.uid}
+          fallbackName={profileModal.name}
+          fallbackAvatar={profileModal.avatar}
+          onClose={() => setProfileModal(null)}
+          onOpenRoom={(roomId) => void handleOpenRoomFromContacts(roomId)}
           onNotify={onNotify}
         />
       )}

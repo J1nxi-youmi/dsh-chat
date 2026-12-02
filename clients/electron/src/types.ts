@@ -124,8 +124,17 @@ export interface RoomItem {
   last_seq: number;
   read_seq: number;
   unread_count: number;
-  last_message: MessageDTO | null;
+  last_message: MessageDTO | string | null;
   updated_at: number;
+}
+
+export interface RoomMemberItem {
+  uid: number;
+  nickname: string;
+  avatar_url: string;
+  user_role: string;
+  role: 'owner' | 'admin' | 'member' | string;
+  joined_at: number;
 }
 
 export interface MediaUploadResult {

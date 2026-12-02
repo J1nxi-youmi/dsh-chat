@@ -9,6 +9,7 @@ import {
   type MessageDTO,
   type RegisterMode,
   type RoomItem,
+  type RoomMemberItem,
   type SearchUserResult,
   type ServerProfile,
   type UserProfile,
@@ -354,6 +355,31 @@ export class QingyuApiClient {
     return this.request('POST', '/api/rooms/group', {
       body: { title, member_uids: memberUids },
     });
+  }
+
+  async getRoomMembers(
+    roomId: string,
+  ): Promise<{ room_id: string; type: string; title: string; items: RoomMemberItem[] }> {
+    return this.request('GET', `/api/rooms/${encodeURIComponent(roomId)}/members`);
+  }
+
+  async addGroupMembers(
+    roomId: string,
+    memberUids: number[],
+  ): Promise<{ ok: true; room_id: string; added_uids: number[]; items: RoomMemberItem[] }> {
+    return this.request('POST', `/api/rooms/${encodeURIComponent(roomId)}/members`, {
+      body: { member_uids: memberUids },
+    });
+  }
+
+  async removeGroupMember(
+    roomId: string,
+    targetUid: number,
+  ): Promise<{ ok: true; room_id: string; removed_uid: number }> {
+    return this.request(
+      'DELETE',
+      `/api/rooms/${encodeURIComponent(roomId)}/members/${encodeURIComponent(String(targetUid))}`,
+    );
   }
 
   async markRead(roomId: string, readSeq: number): Promise<{ ok: true; room_id: string; uid: number; read_seq: number }> {

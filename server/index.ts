@@ -37,7 +37,15 @@ import {
   revokeMessage,
   type AttachmentRef,
 } from './src/messages.js';
-import { createDmRoom, createGroupRoom, listUserRooms, markRoomRead } from './src/rooms.js';
+import {
+  addGroupMembers,
+  createDmRoom,
+  createGroupRoom,
+  listRoomMembers,
+  listUserRooms,
+  markRoomRead,
+  removeGroupMember,
+} from './src/rooms.js';
 import { QingyuWsGateway } from './src/ws.js';
 
 loadEnvFile();
@@ -236,6 +244,26 @@ export function createQingyuServer({
         const synced = await markRoomRead(db, roomId, auth.uid, readSeq);
         wsGateway.broadcastReadSync(synced);
         return sendJson(res, 200, { ok: true, ...synced });
+      }
+
+      const roomMembersMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/members$/);
+      if (roomMembersMatch) {
+        const roomId = decodeURIComponent(roomMembersMatch[1]);
+        if (method === 'GET') {
+          return sendJson(res, 200, listRoomMembers(db, roomId, auth.uid));
+        }
+        if (method === 'POST') {
+          const body = await readJsonBody(req);
+          const memberUids = Array.isArray(body.member_uids) ? body.member_uids : [];
+          return sendJson(res, 200, await addGroupMembers(db, roomId, auth.uid, memberUids));
+        }
+      }
+
+      const roomMemberDeleteMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/members\/(\d+)$/);
+      if (method === 'DELETE' && roomMemberDeleteMatch) {
+        const roomId = decodeURIComponent(roomMemberDeleteMatch[1]);
+        const targetUid = Number(roomMemberDeleteMatch[2]);
+        return sendJson(res, 200, await removeGroupMember(db, roomId, auth.uid, targetUid));
       }
 
       // ---- 8. 消息（幂等写入、增量拉取、撤回）----

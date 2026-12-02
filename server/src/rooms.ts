@@ -252,3 +252,148 @@ export async function markRoomRead(
     };
   });
 }
+
+export interface RoomMemberInfo {
+  uid: number;
+  nickname: string;
+  avatar_url: string;
+  user_role: string;
+  role: string;
+  joined_at: number;
+}
+
+export function listRoomMembers(
+  db: DatabaseSync,
+  roomId: string,
+  requesterUid: number,
+): { room_id: string; type: string; title: string; items: RoomMemberInfo[] } {
+  assertRoomMember(db, roomId, requesterUid);
+  const room = db.prepare('SELECT id, type, title FROM rooms WHERE id = ?').get(roomId) as
+    | { id: string; type: string; title: string }
+    | undefined;
+  if (!room) {
+    throw new HttpError(404, '会话不存在');
+  }
+
+  const rows = db
+    .prepare(`
+      SELECT rm.uid, rm.role, rm.joined_at,
+             u.nickname, u.avatar_url, u.role AS user_role
+      FROM room_members rm
+      JOIN users u ON u.uid = rm.uid
+      WHERE rm.room_id = ?
+      ORDER BY
+        CASE rm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END ASC,
+        rm.joined_at ASC
+    `)
+    .all(roomId) as RoomMemberInfo[];
+
+  return {
+    room_id: room.id,
+    type: room.type,
+    title: room.title,
+    items: rows,
+  };
+}
+
+export async function addGroupMembers(
+  db: DatabaseSync,
+  roomId: string,
+  requesterUid: number,
+  memberUidsRaw: unknown[],
+): Promise<{ ok: true; room_id: string; added_uids: number[]; items: RoomMemberInfo[] }> {
+  const uniqueUids = new Set<number>();
+  for (const raw of memberUidsRaw) {
+    const n = Number(raw);
+    if (Number.isInteger(n) && n > 0) uniqueUids.add(n);
+  }
+  if (uniqueUids.size === 0) {
+    throw new HttpError(400, '请至少提供一个有效的成员 UID');
+  }
+
+  const now = Date.now();
+  const addedUids = await runWriteTx(db, () => {
+    assertRoomMember(db, roomId, requesterUid);
+    const room = db.prepare('SELECT id, type FROM rooms WHERE id = ?').get(roomId) as
+      | { id: string; type: string }
+      | undefined;
+    if (!room) {
+      throw new HttpError(404, '群聊不存在');
+    }
+    if (room.type !== 'group') {
+      throw new HttpError(400, '仅群聊支持添加成员');
+    }
+
+    const added: number[] = [];
+    const checkUser = db.prepare('SELECT uid FROM users WHERE uid = ?');
+    const insertMember = db.prepare(`
+      INSERT OR IGNORE INTO room_members (room_id, uid, role, read_seq, joined_at)
+      VALUES (?, ?, 'member', 0, ?)
+    `);
+
+    for (const targetUid of uniqueUids) {
+      if (!checkUser.get(targetUid)) continue;
+      const res = insertMember.run(roomId, targetUid, now);
+      if (res.changes > 0) {
+        added.push(targetUid);
+      }
+    }
+
+    if (added.length > 0) {
+      db.prepare('UPDATE rooms SET updated_at = ? WHERE id = ?').run(now, roomId);
+    }
+
+    return added;
+  });
+
+  const members = listRoomMembers(db, roomId, requesterUid);
+  return {
+    ok: true,
+    room_id: roomId,
+    added_uids: addedUids,
+    items: members.items,
+  };
+}
+
+export async function removeGroupMember(
+  db: DatabaseSync,
+  roomId: string,
+  requesterUid: number,
+  targetUid: number,
+): Promise<{ ok: true; room_id: string; removed_uid: number }> {
+  if (!Number.isInteger(targetUid) || targetUid <= 0) {
+    throw new HttpError(400, '无效的成员 UID');
+  }
+
+  return runWriteTx(db, () => {
+    const myMember = assertRoomMember(db, roomId, requesterUid);
+    const room = db.prepare('SELECT id, type FROM rooms WHERE id = ?').get(roomId) as
+      | { id: string; type: string }
+      | undefined;
+    if (!room || room.type !== 'group') {
+      throw new HttpError(400, '仅群聊支持移除或退出成员');
+    }
+
+    const targetMember = db
+      .prepare('SELECT role FROM room_members WHERE room_id = ? AND uid = ?')
+      .get(roomId, targetUid) as { role: string } | undefined;
+    if (!targetMember) {
+      throw new HttpError(404, '该用户不在群聊中');
+    }
+
+    if (targetMember.role === 'owner') {
+      throw new HttpError(400, '群主不可被移除');
+    }
+
+    if (targetUid !== requesterUid && myMember.role !== 'owner' && myMember.role !== 'admin') {
+      throw new HttpError(403, '仅群主或管理员可以移除其他成员');
+    }
+
+    db.prepare('DELETE FROM room_members WHERE room_id = ? AND uid = ?').run(roomId, targetUid);
+    return {
+      ok: true,
+      room_id: roomId,
+      removed_uid: targetUid,
+    };
+  });
+}

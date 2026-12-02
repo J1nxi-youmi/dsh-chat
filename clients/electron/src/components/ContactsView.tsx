@@ -1,7 +1,22 @@
 import React, { useEffect, useState } from 'react';
-import { Check, MessageSquare, Search, UserPlus, Users } from 'lucide-react';
+import {
+  Check,
+  LogOut,
+  MessageSquare,
+  Plus,
+  Search,
+  UserMinus,
+  UserPlus,
+  Users,
+} from 'lucide-react';
 import { ApiError, QingyuApiClient } from '../services/api';
-import type { FriendsOverview, SearchUserResult } from '../types';
+import type {
+  FriendItem,
+  FriendsOverview,
+  RoomItem,
+  RoomMemberItem,
+  SearchUserResult,
+} from '../types';
 import { Avatar } from './Avatar';
 
 interface ContactsViewProps {
@@ -12,7 +27,14 @@ interface ContactsViewProps {
   onPendingCountChange: (count: number) => void;
 }
 
-type ContactSection = 'friends' | 'requests' | 'search' | 'group';
+type ContactSection = 'overview' | 'requests' | 'search' | 'group' | 'friend_detail' | 'group_detail';
+
+function roleLabel(role?: string): string {
+  if (role === 'owner') return '群主';
+  if (role === 'admin') return '管理员';
+  if (role === 'bot') return 'Bot 机器人';
+  return '普通成员';
+}
 
 export const ContactsView: React.FC<ContactsViewProps> = ({
   api,
@@ -21,13 +43,26 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
   onNotify,
   onPendingCountChange,
 }) => {
-  const [section, setSection] = useState<ContactSection>('friends');
+  const [section, setSection] = useState<ContactSection>('overview');
   const [overview, setOverview] = useState<FriendsOverview>({
     friends: [],
     incoming_requests: [],
     outgoing_requests: [],
   });
+  const [groups, setGroups] = useState<RoomItem[]>([]);
   const [loading, setLoading] = useState(false);
+
+  // 选中的好友资料详情
+  const [selectedFriend, setSelectedFriend] = useState<FriendItem | null>(null);
+  const [friendProfile, setFriendProfile] = useState<SearchUserResult | null>(null);
+  const [loadingFriendProfile, setLoadingFriendProfile] = useState(false);
+
+  // 选中的群聊详情与成员管理
+  const [selectedGroup, setSelectedGroup] = useState<RoomItem | null>(null);
+  const [groupMembers, setGroupMembers] = useState<RoomMemberItem[]>([]);
+  const [loadingGroupMembers, setLoadingGroupMembers] = useState(false);
+  const [addMemberUidInput, setAddMemberUidInput] = useState('');
+  const [selectedAddUids, setSelectedAddUids] = useState<number[]>([]);
 
   // 搜索 UID
   const [searchUid, setSearchUid] = useState('');
@@ -39,17 +74,19 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
   const [groupTitle, setGroupTitle] = useState('');
   const [selectedUids, setSelectedUids] = useState<number[]>([]);
 
-  const loadFriends = async () => {
+  const loadAll = async () => {
     setLoading(true);
     try {
-      const data = await api.getFriends();
+      const [friendsData, roomsData] = await Promise.all([api.getFriends(), api.getRooms()]);
       const normalized: FriendsOverview = {
-        friends: data.friends ?? [],
-        incoming_requests: data.incoming_requests ?? [],
-        outgoing_requests: data.outgoing_requests ?? [],
+        friends: friendsData.friends ?? [],
+        incoming_requests: friendsData.incoming_requests ?? [],
+        outgoing_requests: friendsData.outgoing_requests ?? [],
       };
       setOverview(normalized);
       onPendingCountChange(normalized.incoming_requests.length);
+      const myGroups = (roomsData.items ?? []).filter((r) => r.type === 'group');
+      setGroups(myGroups);
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : '加载联系人失败');
     } finally {
@@ -58,8 +95,94 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
   };
 
   useEffect(() => {
-    void loadFriends();
+    void loadAll();
   }, []);
+
+  const handleSelectFriend = async (friend: FriendItem) => {
+    setSelectedFriend(friend);
+    setSelectedGroup(null);
+    setSection('friend_detail');
+    setFriendProfile(null);
+    setLoadingFriendProfile(true);
+    try {
+      const res = await api.searchUser(friend.uid);
+      setFriendProfile(res.user);
+    } catch {
+      // 回退到基础字段
+    } finally {
+      setLoadingFriendProfile(false);
+    }
+  };
+
+  const loadGroupMembers = async (roomId: string) => {
+    setLoadingGroupMembers(true);
+    try {
+      const res = await api.getRoomMembers(roomId);
+      setGroupMembers(res.items ?? []);
+    } catch (err) {
+      onNotify(err instanceof ApiError ? err.message : '加载群成员失败');
+    } finally {
+      setLoadingGroupMembers(false);
+    }
+  };
+
+  const handleSelectGroup = (group: RoomItem) => {
+    setSelectedGroup(group);
+    setSelectedFriend(null);
+    setSelectedAddUids([]);
+    setAddMemberUidInput('');
+    setSection('group_detail');
+    void loadGroupMembers(group.id);
+  };
+
+  const handleAddGroupMembers = async () => {
+    if (!selectedGroup) return;
+    const uids = new Set<number>(selectedAddUids);
+    const manual = Number(addMemberUidInput.trim());
+    if (addMemberUidInput.trim()) {
+      if (!Number.isInteger(manual) || manual <= 0) {
+        onNotify('请输入有效的数字 UID');
+        return;
+      }
+      uids.add(manual);
+    }
+    if (uids.size === 0) {
+      onNotify('请选择好友或输入要添加的 UID');
+      return;
+    }
+
+    try {
+      const res = await api.addGroupMembers(selectedGroup.id, Array.from(uids));
+      setGroupMembers(res.items ?? []);
+      setSelectedAddUids([]);
+      setAddMemberUidInput('');
+      onNotify(
+        res.added_uids.length > 0
+          ? `已成功添加 ${res.added_uids.length} 位成员进群`
+          : '所选用户已在群聊中或不存在',
+      );
+    } catch (err) {
+      onNotify(err instanceof ApiError ? err.message : '添加群成员失败');
+    }
+  };
+
+  const handleRemoveOrLeaveGroup = async (targetUid: number) => {
+    if (!selectedGroup) return;
+    try {
+      await api.removeGroupMember(selectedGroup.id, targetUid);
+      if (targetUid === myUid) {
+        onNotify(`已退出群聊「${selectedGroup.title}」`);
+        setSelectedGroup(null);
+        setSection('overview');
+        await loadAll();
+      } else {
+        onNotify(`已将 UID ${targetUid} 移出群聊`);
+        await loadGroupMembers(selectedGroup.id);
+      }
+    } catch (err) {
+      onNotify(err instanceof ApiError ? err.message : '操作失败');
+    }
+  };
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,7 +212,7 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
         onOpenRoom(res.room_id);
       } else {
         onNotify('好友申请已发送');
-        void loadFriends();
+        void loadAll();
       }
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : '发送申请失败');
@@ -100,7 +223,7 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
     try {
       const res = await api.acceptFriendRequest({ request_id: reqId });
       onNotify('已同意好友申请');
-      await loadFriends();
+      await loadAll();
       if (res.room_id) {
         onOpenRoom(res.room_id);
       }
@@ -113,7 +236,7 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
     try {
       await api.rejectFriendRequest(reqId);
       onNotify('已拒绝申请');
-      await loadFriends();
+      await loadAll();
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : '操作失败');
     }
@@ -139,6 +262,7 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
       onNotify(`群聊「${res.title}」已创建（GID: ${res.gid}）`);
       setGroupTitle('');
       setSelectedUids([]);
+      await loadAll();
       onOpenRoom(res.id);
     } catch (err) {
       onNotify(err instanceof ApiError ? err.message : '建群失败');
@@ -151,9 +275,19 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
     );
   };
 
+  const toggleSelectAddUid = (uid: number) => {
+    setSelectedAddUids((prev) =>
+      prev.includes(uid) ? prev.filter((item) => item !== uid) : [...prev, uid],
+    );
+  };
+
+  const memberUidSet = new Set(groupMembers.map((m) => m.uid));
+  const invitableFriends = overview.friends.filter((f) => !memberUidSet.has(f.uid));
+  const myGroupRole = groupMembers.find((m) => m.uid === myUid)?.role || selectedGroup?.my_role;
+
   return (
     <div className="contacts-pane">
-      {/* 中间栏：联系人分类与列表 */}
+      {/* 中间栏：联系人分类、我的群聊、我的好友 */}
       <aside className="sidebar" style={{ width: 276 }}>
         <div className="sidebar-top">
           <div style={{ fontWeight: 700, fontSize: 15 }}>联系人</div>
@@ -201,12 +335,39 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
             </div>
           </button>
 
+          {/* 我的群聊 */}
+          <div className="history-title" style={{ padding: '12px 10px 6px' }}>
+            我的群聊（{groups.length}）
+          </div>
+          {groups.length === 0 ? (
+            <div className="field-hint" style={{ padding: '4px 10px' }}>
+              暂无群聊
+            </div>
+          ) : (
+            groups.map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                className={`room-item ${
+                  section === 'group_detail' && selectedGroup?.id === g.id ? 'active' : ''
+                }`}
+                onClick={() => handleSelectGroup(g)}
+              >
+                <Avatar name={g.title} src={api.resolveUrl(g.avatar_url)} size={36} />
+                <div className="room-body">
+                  <div className="room-title">{g.title || g.id}</div>
+                  <div className="room-preview mono">{g.id}</div>
+                </div>
+              </button>
+            ))
+          )}
+
+          {/* 我的好友 */}
           <div className="history-title" style={{ padding: '12px 10px 6px' }}>
             我的好友（{overview.friends.length}）
           </div>
-
           {overview.friends.length === 0 ? (
-            <div className="field-hint" style={{ padding: '6px 10px' }}>
+            <div className="field-hint" style={{ padding: '4px 10px' }}>
               暂无好友
             </div>
           ) : (
@@ -214,8 +375,10 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
               <button
                 key={f.uid}
                 type="button"
-                className={`room-item ${section === 'friends' ? '' : ''}`}
-                onClick={() => (f.room_id ? onOpenRoom(f.room_id) : void handleStartDm(f.uid))}
+                className={`room-item ${
+                  section === 'friend_detail' && selectedFriend?.uid === f.uid ? 'active' : ''
+                }`}
+                onClick={() => void handleSelectFriend(f)}
               >
                 <Avatar name={f.nickname} src={api.resolveUrl(f.avatar_url)} size={36} />
                 <div className="room-body">
@@ -228,39 +391,231 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
         </div>
       </aside>
 
-      {/* 右侧联系人操作工作区 */}
+      {/* 右侧详情与操作工作区 */}
       <main className="contacts-detail">
-        {section === 'friends' && (
+        {section === 'overview' && (
           <div className="contacts-card">
-            <h2 style={{ margin: '0 0 12px', fontSize: 17 }}>我的好友（{overview.friends.length}）</h2>
-            {loading && overview.friends.length === 0 ? (
-              <div className="field-hint">正在加载...</div>
-            ) : overview.friends.length === 0 ? (
-              <div className="field-hint">
-                暂无好友，点击左侧「搜索 UID 加好友」即可查找并添加联系人。
+            <h2 style={{ margin: '0 0 10px', fontSize: 17 }}>联系人与群聊</h2>
+            <div className="field-hint">
+              点击左侧的好友可查看完整资料卡，点击群聊可查看并管理群成员。
+            </div>
+          </div>
+        )}
+
+        {section === 'friend_detail' && selectedFriend && (
+          <div className="contacts-card">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 18 }}>
+              <Avatar
+                name={friendProfile?.nickname || selectedFriend.nickname}
+                src={api.resolveUrl(friendProfile?.avatar_url || selectedFriend.avatar_url)}
+                size={64}
+              />
+              <div>
+                <div style={{ fontSize: 19, fontWeight: 700 }}>
+                  {friendProfile?.nickname || selectedFriend.nickname}
+                </div>
+                <div className="mono" style={{ fontSize: 13, color: 'var(--text-muted)', marginTop: 4 }}>
+                  UID: {selectedFriend.uid} · {roleLabel(friendProfile?.role || selectedFriend.role)}
+                </div>
               </div>
+            </div>
+
+            <div className="list-card" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span style={{ color: 'var(--text-secondary)' }}>账号 UID</span>
+                <span className="mono">{selectedFriend.uid}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span style={{ color: 'var(--text-secondary)' }}>身份角色</span>
+                <span>{roleLabel(friendProfile?.role || selectedFriend.role)}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span style={{ color: 'var(--text-secondary)' }}>注册时间</span>
+                <span>
+                  {loadingFriendProfile
+                    ? '加载中...'
+                    : friendProfile?.created_at
+                      ? new Date(friendProfile.created_at).toLocaleString()
+                      : '未知'}
+                </span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span style={{ color: 'var(--text-secondary)' }}>关系状态</span>
+                <span style={{ color: 'var(--success)' }}>已是好友</span>
+              </div>
+            </div>
+
+            <div style={{ marginTop: 18, display: 'flex', gap: 10 }}>
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() =>
+                  selectedFriend.room_id
+                    ? onOpenRoom(selectedFriend.room_id)
+                    : void handleStartDm(selectedFriend.uid)
+                }
+              >
+                <MessageSquare size={16} /> 发消息
+              </button>
+            </div>
+          </div>
+        )}
+
+        {section === 'group_detail' && selectedGroup && (
+          <div className="contacts-card">
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                marginBottom: 16,
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <Avatar
+                  name={selectedGroup.title}
+                  src={api.resolveUrl(selectedGroup.avatar_url)}
+                  size={52}
+                />
+                <div>
+                  <div style={{ fontSize: 18, fontWeight: 700 }}>{selectedGroup.title}</div>
+                  <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    {selectedGroup.id} · 共 {groupMembers.length} 名成员
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ width: 'auto', padding: '0 16px', height: 38 }}
+                onClick={() => onOpenRoom(selectedGroup.id)}
+              >
+                <MessageSquare size={15} /> 进入群聊
+              </button>
+            </div>
+
+            {/* 群成员列表 */}
+            <div className="history-title">群成员列表</div>
+            {loadingGroupMembers ? (
+              <div className="field-hint">正在加载群成员...</div>
             ) : (
-              overview.friends.map((f) => (
-                <div key={f.uid} className="list-card">
+              groupMembers.map((m) => (
+                <div key={m.uid} className="list-card">
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <Avatar name={f.nickname} src={api.resolveUrl(f.avatar_url)} size={38} />
+                    <Avatar name={m.nickname} src={api.resolveUrl(m.avatar_url)} size={34} />
                     <div>
-                      <div style={{ fontWeight: 600 }}>{f.nickname}</div>
+                      <div style={{ fontWeight: 600 }}>
+                        {m.nickname}
+                        <span
+                          style={{
+                            marginLeft: 6,
+                            fontSize: 11,
+                            color: m.role === 'owner' ? 'var(--brand)' : 'var(--text-muted)',
+                          }}
+                        >
+                          [{roleLabel(m.role === 'owner' ? 'owner' : m.user_role === 'bot' ? 'bot' : m.role)}]
+                        </span>
+                      </div>
                       <div className="mono" style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                        UID: {f.uid}
+                        UID: {m.uid}
                       </div>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() => (f.room_id ? onOpenRoom(f.room_id) : void handleStartDm(f.uid))}
-                  >
-                    <MessageSquare size={14} /> 发消息
-                  </button>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {m.uid !== myUid && (
+                      <button
+                        type="button"
+                        className="btn-secondary"
+                        style={{ height: 30, padding: '0 10px', fontSize: 12 }}
+                        onClick={() => void handleStartDm(m.uid)}
+                      >
+                        私聊
+                      </button>
+                    )}
+                    {(myGroupRole === 'owner' || myGroupRole === 'admin') &&
+                      m.uid !== myUid &&
+                      m.role !== 'owner' && (
+                        <button
+                          type="button"
+                          className="btn-danger"
+                          style={{ height: 30, padding: '0 10px', fontSize: 12 }}
+                          onClick={() => void handleRemoveOrLeaveGroup(m.uid)}
+                        >
+                          <UserMinus size={13} /> 移出
+                        </button>
+                      )}
+                  </div>
                 </div>
               ))
             )}
+
+            {/* 添加新成员 */}
+            <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+              <div className="history-title">添加成员进群</div>
+              <div style={{ display: 'flex', gap: 8, marginBottom: 10 }}>
+                <input
+                  className="input mono"
+                  placeholder="输入成员 UID（如 10002 或 90001）"
+                  value={addMemberUidInput}
+                  onChange={(e) => setAddMemberUidInput(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => void handleAddGroupMembers()}
+                >
+                  <Plus size={14} /> 添加
+                </button>
+              </div>
+
+              {invitableFriends.length > 0 && (
+                <div style={{ marginBottom: 10 }}>
+                  <div className="field-hint" style={{ marginBottom: 6 }}>
+                    或直接勾选未入群的好友：
+                  </div>
+                  {invitableFriends.map((f) => (
+                    <label key={f.uid} className="list-card" style={{ cursor: 'pointer' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <input
+                          type="checkbox"
+                          checked={selectedAddUids.includes(f.uid)}
+                          onChange={() => toggleSelectAddUid(f.uid)}
+                        />
+                        <Avatar name={f.nickname} src={api.resolveUrl(f.avatar_url)} size={30} />
+                        <span>
+                          {f.nickname}{' '}
+                          <span className="mono" style={{ opacity: 0.7 }}>
+                            #{f.uid}
+                          </span>
+                        </span>
+                      </div>
+                    </label>
+                  ))}
+                  {selectedAddUids.length > 0 && (
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => void handleAddGroupMembers()}
+                    >
+                      <Plus size={15} /> 邀请已选的 {selectedAddUids.length} 位好友进群
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {myGroupRole !== 'owner' && (
+                <div style={{ marginTop: 14, display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className="btn-danger"
+                    onClick={() => void handleRemoveOrLeaveGroup(myUid)}
+                  >
+                    <LogOut size={14} /> 退出该群聊
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -418,7 +773,7 @@ export const ContactsView: React.FC<ContactsViewProps> = ({
               <div className="field">
                 <label>选择初始群成员</label>
                 {overview.friends.length === 0 ? (
-                  <div className="field-hint">当前暂无好友可选，也可以先直接建群。</div>
+                  <div className="field-hint">当前暂无好友可选，也可以先直接建群后再添加成员。</div>
                 ) : (
                   overview.friends.map((f) => (
                     <label key={f.uid} className="list-card" style={{ cursor: 'pointer' }}>

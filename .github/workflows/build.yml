@@ -3,12 +3,10 @@ name: build
 on:
   push:
     branches: [main]
-    # 插件（plugin/）走自己的 plugin.yml：改插件不该顺带重新打包 App，
-    # 更不该把 App 的构建号／版本号顶上去。纯文档改动也不值得出一版。
+    # 插件（plugin/）与服务端（server/）不触发客户端打包；纯文档改动也不出新版。
     paths-ignore:
       - 'plugin/**'
       - 'server/**'
-      # 改 CI 本身不用重新出一版 App；需要时手动 workflow_dispatch。
       - '.github/workflows/**'
       - '**/*.md'
   workflow_dispatch:
@@ -23,13 +21,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  apk:
+  cancel-older:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      # 新提交开始时，把还在跑的旧构建取消掉（旧的 workflow 没有 concurrency，
-      # 只能在这里主动取消，免得更老的产物把新 release 覆盖回去）。
       - name: Cancel older runs
         continue-on-error: true
         env:
@@ -40,144 +34,25 @@ jobs:
             --jq '.[] | select(.status == "in_progress" or .status == "queued") | select(.headSha != "${{ github.sha }}") | .databaseId' \
             | xargs -r -n1 gh run cancel || true
 
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.47.9
-          channel: stable
-          cache: true
-
-      # 仓库里只有 lib/ 和 pubspec，安卓工程由 flutter 自己生成
-      - name: Generate android project
-        run: flutter create --platforms=android --project-name dsh_chat .
-
-      # 模板自带的 test/widget_test.dart 引用的是模板的 MyApp，和本项目无关。
-      - name: Drop template test
-        run: rm -f test/widget_test.dart
-
-      - name: Patch AndroidManifest
-        run: bash tool/patch_android.sh
-
-      - run: flutter pub get
-
-      # 用 assets/app_icon.png 生成 Android 图标（含自适应图标）
-      - name: Generate launcher icons
-        run: dart run flutter_launcher_icons
-
-      - name: Analyze
-        run: |
-          set -o pipefail
-          flutter analyze 2>&1 | tee analyze.log
-
-      - name: Test
-        run: flutter test
-
-      - name: Build APK
-        run: |
-          set -o pipefail
-          echo "commit: $GITHUB_SHA" > build.log
-          date >> build.log
-          VERSION=$(bash tool/version.sh "${{ github.run_number }}")
-          flutter build apk --release --build-name "$VERSION" --build-number "${{ github.run_number }}" --dart-define=APP_BUILD=${{ github.run_number }} --dart-define=APP_VERSION="$VERSION" 2>&1 | tee -a build.log
-
-      - name: Save logs to ci-logs branch
-        if: always()
-        run: |
-          git config user.name "DeepSeek"
-          git config user.email "deepseek@users.noreply.github.com"
-          git checkout -B ci-logs
-          [ -f analyze.log ] && git add -f analyze.log || true
-          [ -f build.log ] && git add -f build.log || true
-          git commit -m "logs ${{ github.run_id }} ${{ github.sha }}" || true
-          git push -f origin ci-logs || true
-
-      - uses: actions/upload-artifact@v4
-        if: success()
-        with:
-          name: dsh-chat-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
-          if-no-files-found: error
+  android:
+    needs: [cancel-older]
+    uses: ./.github/workflows/build-android.yml
+    with:
+      run_number: ${{ github.run_number }}
+    permissions:
+      contents: write
 
   windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
+    needs: [cancel-older]
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      run_number: ${{ github.run_number }}
+    permissions:
+      contents: write
 
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.47.9
-          channel: stable
-          cache: true
-
-      # 同一套 lib/，Windows 工程也由 flutter 现生成
-      - name: Generate windows project
-        run: flutter create --platforms=windows --project-name dsh_chat .
-
-      - name: Drop template test
-        run: Remove-Item -Force test/widget_test.dart -ErrorAction SilentlyContinue
-
-      # just_audio_windows 的 C++/WinRT 还在用 <experimental/coroutine>，
-      # 新版 MSVC 直接报 STL1011，这里加 _SILENCE_... 开关。
-      - name: Patch windows CMakeLists
-        run: pwsh -NoProfile -ExecutionPolicy Bypass -File tool/patch_windows.ps1
-
-      - run: flutter pub get
-
-      - name: Build Windows
-        run: |
-          "commit: $env:GITHUB_SHA" | Out-File -Encoding utf8 windows.log
-          (Get-Date).ToUniversalTime().ToString("u") | Out-File -Encoding utf8 -Append windows.log
-          $version = (pwsh -NoProfile -ExecutionPolicy Bypass -File ./tool/version.ps1 ${{ github.run_number }}).Trim()
-          flutter build windows --release --dart-define=APP_BUILD=${{ github.run_number }} --dart-define=APP_VERSION=$version 2>&1 | Tee-Object -FilePath windows.log -Append
-
-      - name: Save log to ci-logs-win branch
-        if: always()
-        shell: bash
-        run: |
-          git config user.name "DeepSeek"
-          git config user.email "deepseek@users.noreply.github.com"
-          git checkout -B ci-logs-win
-          git add -f windows.log 2>/dev/null || true
-          git commit -m "windows logs ${{ github.run_id }} ${{ github.sha }}" || true
-          git push -f origin ci-logs-win || true
-
-      - uses: actions/upload-artifact@v4
-        if: success()
-        with:
-          name: dsh-chat-windows
-          path: build/windows/x64/runner/Release/
-          if-no-files-found: error
-
-      # 用 Inno Setup 出安装包：可选安装目录、桌面快捷方式、开始菜单、卸载。
-      - name: Build installer
-        if: success()
-        shell: pwsh
-        run: |
-          $candidates = @(
-            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
-            "C:\Program Files\Inno Setup 6\ISCC.exe",
-            "C:\Program Files (x86)\Inno Setup 7\ISCC.exe",
-            "C:\Program Files\Inno Setup 7\ISCC.exe"
-          )
-          $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $iscc) {
-            choco install innosetup --no-progress -y
-            $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-          }
-          if (-not $iscc) { throw "找不到 ISCC.exe" }
-          $version = (pwsh -NoProfile -ExecutionPolicy Bypass -File ./tool/version.ps1 ${{ github.run_number }}).Trim()
-          & $iscc "/DAppVersion=$version" "installer\windows.iss"
-          if ($LASTEXITCODE -ne 0) { throw "ISCC 失败（$LASTEXITCODE）" }
-
-      - uses: actions/upload-artifact@v4
-        if: success()
-        with:
-          name: dsh-chat-installer
-          path: dist/dsh-chat-setup.exe
-          if-no-files-found: error
-
-  # 两个平台都成功后，统一生成 release 正文（更新内容 / 下载 / 校验）并上传产物。
+  # 双端构建全部成功后，统一生成 release 正文（更新内容 / 下载 / 校验）并上传产物。
   release:
-    needs: [apk, windows]
+    needs: [android, windows]
     if: success()
     runs-on: ubuntu-latest
     steps:
@@ -219,9 +94,9 @@ jobs:
             echo
             echo "### 下载"
             echo
-            echo '- Android：`dsh-chat.apk`（传到手机安装，允许「安装未知来源」）'
-            echo '- Windows 安装包：`dsh-chat-setup.exe`（可自定义安装位置、自动建桌面快捷方式）'
-            echo '- Windows 便携版：`dsh-chat-windows.zip`（解压后跑 `dsh_chat.exe`）'
+            echo '- Android (Flutter)：`dsh-chat.apk`（传到手机安装，允许「安装未知来源」）'
+            echo '- Windows 安装包 (Electron)：`dsh-chat-setup.exe`（可自定义安装位置、自动建桌面快捷方式）'
+            echo '- Windows 便携版 (Electron)：`dsh-chat-windows.zip`（解压后运行 `dsh_chat.exe`）'
             echo
             echo "### 校验"
             echo

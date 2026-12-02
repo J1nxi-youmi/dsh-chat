@@ -31,3 +31,10 @@ windows.log
 server/data/
 .env
 server/.env
+
+# Node / Electron 依赖与构建产物
+node_modules/
+clients/electron/dist/
+clients/electron/dist-electron/
+clients/electron/release/
+dist/

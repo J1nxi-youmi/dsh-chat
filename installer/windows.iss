@@ -21,7 +21,7 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
 OutputBaseFilename=dsh-chat-setup
-SetupIconFile=..\windows\runner\resources\app_icon.ico
+SetupIconFile=..\tool\app_icon.ico
 UninstallDisplayIcon={app}\{#AppExe}
 Compression=lzma2
 SolidCompression=yes
@@ -38,7 +38,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Name: "quicklaunchicon"; Description: "创建快速启动栏图标"; GroupDescription: "附加任务："; Flags: unchecked
 
 [Files]
-Source: "..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "..\clients\electron\release\win-unpacked\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 ; 版本化文件名，避免 Windows 图标缓存继续显示旧方角图标。
 Source: "..\tool\app_icon.ico"; DestDir: "{app}"; DestName: "app_icon-{#AppVersion}.ico"; Flags: ignoreversion
 

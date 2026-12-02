@@ -9,22 +9,20 @@ import 'qingyu_backend.dart';
 /// 纯青屿协议 HTTP 后端实现。
 class HttpQingyuBackend implements QingyuBackend {
   HttpQingyuBackend({
-    required ServerInfo serverInfo,
+    required this.serverInfo,
     http.Client? client,
-  })  : _serverInfo = serverInfo,
-        _client = client ?? http.Client();
+  }) : _client = client ?? http.Client();
 
   static const Duration _timeout = Duration(seconds: 10);
 
-  final ServerInfo _serverInfo;
+  @override
+  final ServerInfo serverInfo;
+
   final http.Client _client;
   final StreamController<void> _updatesController =
       StreamController<void>.broadcast();
 
   AuthSession? _session;
-
-  @override
-  ServerInfo get serverInfo => _serverInfo;
 
   @override
   AuthSession? get currentSession => _session;
@@ -33,7 +31,7 @@ class HttpQingyuBackend implements QingyuBackend {
   Stream<void> get updates => _updatesController.stream;
 
   Uri _endpoint(String path) {
-    final base = _serverInfo.apiUri.toString().replaceAll(RegExp(r'/$'), '');
+    final base = serverInfo.apiUri.toString().replaceAll(RegExp(r'/$'), '');
     final cleanPath = path.startsWith('/') ? path : '/$path';
     return Uri.parse('$base$cleanPath');
   }
@@ -80,7 +78,7 @@ class HttpQingyuBackend implements QingyuBackend {
     }
 
     _session = AuthSession(
-      host: _serverInfo.host,
+      host: serverInfo.host,
       uid: resolvedUid,
       token: token,
       displayName: displayName,

@@ -46,7 +46,6 @@ class _HomeShellState extends State<HomeShell> {
   String? _selectedId;
   int _tabIndex = 0;
   int _pendingFriendCount = 0;
-  int _contactsRevision = 0;
   bool _loading = true;
   String? _errorText;
 
@@ -252,7 +251,6 @@ class _HomeShellState extends State<HomeShell> {
               children: [
                 _buildMessagesPage(context),
                 ContactsView(
-                  key: ValueKey<int>(_contactsRevision),
                   backend: widget.backend,
                   groups: _conversations
                       .where((c) => c.type == ConversationType.group)
@@ -302,7 +300,7 @@ class _HomeShellState extends State<HomeShell> {
               Container(width: 0.5, color: Haiwu.divider(context)),
               Expanded(
                 child: selected == null
-                    ? EmptyHint(
+                    ? const EmptyHint(
                         icon: Icons.chat_bubble_outline_rounded,
                         text: '选一个会话开始聊天',
                       )
@@ -556,7 +554,7 @@ class _HomeShellState extends State<HomeShell> {
                     Positioned(
                       right: 1,
                       bottom: 1,
-                      child: OnlineDot(online: isBot || isGroup),
+                      child: OnlineDot(online: isBot),
                     ),
                   ],
                 ),

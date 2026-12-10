@@ -10,7 +10,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../backend/qingyu_backend.dart';
 import '../models/models.dart';
 import '../services/host_local_cache.dart';
-import '../services/voice_playback.dart';
 import '../theme/qingyu_theme.dart';
 import '../widgets/chat_input_bar.dart';
 import '../widgets/chat_message_list.dart';
@@ -337,7 +336,7 @@ class _ChatPaneState extends State<ChatPane> {
 
   Future<void> _pickFiles() async {
     if (_sending) return;
-    final files = await FilePicker.pickFiles(allowMultiple: true);
+    final files = await FilePicker.pickFiles();
     if (files.isEmpty) return;
     final added = <PendingAttachment>[];
     for (final f in files) {

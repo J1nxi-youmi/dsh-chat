@@ -158,8 +158,7 @@ Future<String?> openCreateGroupDialog(
                         itemCount: friends.length,
                         itemBuilder: (_, i) {
                           final f = friends[i];
-                          final uid = int.tryParse(f.uid) ?? 0;
-                          final checked = selected.contains(uid);
+                                                final checked = selected.contains(uid);
                           return CheckboxListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,
@@ -579,7 +578,6 @@ class _ContactsViewState extends State<ContactsView> {
   }
 
   Widget _friendRow(BuildContext context, UserProfile f, {bool bot = false}) {
-    final uid = int.tryParse(f.uid) ?? 0;
     return InkWell(
       onTap: () => _openFriendProfile(f),
       child: SizedBox(
@@ -598,7 +596,7 @@ class _ContactsViewState extends State<ContactsView> {
                   Positioned(
                     right: 0,
                     bottom: 0,
-                    child: OnlineDot(online: bot || uid > 0),
+                    child: OnlineDot(online: bot || f.role == 'bot'),
                   ),
                 ],
               ),
@@ -839,7 +837,7 @@ class _ContactsViewState extends State<ContactsView> {
                     );
                     await widget.onOpenRoom(roomId);
                   } catch (e) {
-                    if (!context.mounted) return;
+                    if (!mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
                       SnackBar(
                         content: Text(

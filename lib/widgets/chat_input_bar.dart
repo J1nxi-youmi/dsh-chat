@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -21,7 +22,7 @@ class PendingAttachment {
   final String id;
   final String name;
   final String kind;
-  final List<int> bytes;
+  final Uint8List bytes;
   final String contentType;
   double progress;
   String? uploadedMediaId;

@@ -37,30 +37,30 @@ _FileType _fileTypeOf(String name) {
     case 'gz':
       return _FileType(ext.toUpperCase(), const Color(0xFF3B82F6));
     case 'pdf':
-      return _FileType('PDF', const Color(0xFFE5484D));
+      return const _FileType('PDF', Color(0xFFE5484D));
     case 'doc':
     case 'docx':
-      return _FileType('DOC', const Color(0xFF2B6CB0));
+      return const _FileType('DOC', Color(0xFF2B6CB0));
     case 'xls':
     case 'xlsx':
     case 'csv':
-      return _FileType('XLS', const Color(0xFF1E8E3E));
+      return const _FileType('XLS', Color(0xFF1E8E3E));
     case 'ppt':
     case 'pptx':
-      return _FileType('PPT', const Color(0xFFEA580C));
+      return const _FileType('PPT', Color(0xFFEA580C));
     case 'apk':
-      return _FileType('APK', const Color(0xFF16A34A));
+      return const _FileType('APK', Color(0xFF16A34A));
     case 'mp3':
     case 'm4a':
     case 'wav':
-      return _FileType('音频', const Color(0xFF8B5CF6));
+      return const _FileType('音频', Color(0xFF8B5CF6));
     case 'mp4':
     case 'mov':
-      return _FileType('视频', const Color(0xFF0EA5E9));
+      return const _FileType('视频', Color(0xFF0EA5E9));
     case 'txt':
     case 'md':
     case 'json':
-      return _FileType('TXT', const Color(0xFF64748B));
+      return const _FileType('TXT', Color(0xFF64748B));
     default:
       return _FileType(ext.isEmpty ? '文件' : ext.toUpperCase(), const Color(0xFF64748B));
   }

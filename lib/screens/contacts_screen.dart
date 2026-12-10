@@ -236,8 +236,6 @@ Future<String?> openCreateGroupDialog(
   return roomId;
 }
 
-void _noop() {}
-
 /// 联系人页：常驻搜索 + 新的朋友 / 群通知 + 好友 | 群聊 | 机器人 三 Tab 平铺单行列表。
 class ContactsView extends StatefulWidget {
   const ContactsView({
@@ -248,7 +246,6 @@ class ContactsView extends StatefulWidget {
     required this.onOpenRoom,
     required this.onRefreshNeeded,
     required this.onPendingCountChanged,
-    this.onGroupsChanged = _noop,
   });
 
   final QingyuBackend backend;
@@ -257,7 +254,6 @@ class ContactsView extends StatefulWidget {
   final Future<void> Function(String roomId) onOpenRoom;
   final Future<void> Function() onRefreshNeeded;
   final ValueChanged<int> onPendingCountChanged;
-  final VoidCallback onGroupsChanged;
 
   @override
   State<ContactsView> createState() => _ContactsViewState();
@@ -415,6 +411,31 @@ class _ContactsViewState extends State<ContactsView> {
       ),
       child: Column(
         children: [
+          _quickRow(
+            context,
+            icon: Icons.person_search_outlined,
+            title: '搜索 UID 加好友',
+            badge: 0,
+            onTap: () async {
+              await openAddFriendDialog(context, widget.backend);
+              await _loadFriends();
+            },
+          ),
+          Container(height: 0.5, color: Haiwu.divider(context)),
+          _quickRow(
+            context,
+            icon: Icons.group_add_outlined,
+            title: '新建群聊',
+            badge: 0,
+            onTap: () async {
+              final roomId = await openCreateGroupFlow(context, widget.backend);
+              if (roomId != null && roomId.isNotEmpty) {
+                await widget.onRefreshNeeded();
+                await widget.onOpenRoom(roomId);
+              }
+            },
+          ),
+          Container(height: 0.5, color: Haiwu.divider(context)),
           _quickRow(
             context,
             icon: Icons.person_add_alt_rounded,
@@ -863,22 +884,13 @@ class _ContactsViewState extends State<ContactsView> {
     );
   }
 
-  Future<void> _leaveGroup(
-    BuildContext sheetCtx,
-    Conversation group,
-    List<RoomMember> members, {
-    required bool isOwner,
-  }) async {
+  Future<void> _leaveGroup(BuildContext sheetCtx, Conversation group) async {
     final myUid = int.tryParse(widget.backend.currentSession?.uid ?? '') ?? 0;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(isOwner ? '解散群聊' : '退出群聊'),
-        content: Text(
-          isOwner
-              ? '解散后所有成员都会失去这个群，聊天记录不再可见，确定吗？'
-              : '退出后这个群会从你的列表里消失，确定吗？',
-        ),
+        title: const Text('退出群聊'),
+        content: const Text('退出后这个群会从你的列表里消失，聊天记录不再显示。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -889,27 +901,20 @@ class _ContactsViewState extends State<ContactsView> {
               backgroundColor: Theme.of(ctx).colorScheme.error,
             ),
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(isOwner ? '解散' : '退出'),
+            child: const Text('退出'),
           ),
         ],
       ),
     );
     if (confirmed != true) return;
     try {
-      if (isOwner) {
-        for (final m in members) {
-          if (m.uid == myUid || m.role == 'owner') continue;
-          await widget.backend.removeGroupMember(group.id, m.uid);
-        }
-      }
       await widget.backend.removeGroupMember(group.id, myUid);
       if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
       await widget.onRefreshNeeded();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(isOwner ? '群聊已解散' : '已退出群聊')),
+        const SnackBar(content: Text('已退出群聊')),
       );
-      widget.onGroupsChanged();
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1154,19 +1159,14 @@ class _ContactsViewState extends State<ContactsView> {
                   ),
                   const SizedBox(height: 6),
                   TextButton.icon(
-                    onPressed: () => _leaveGroup(
-                      ctx,
-                      group,
-                      members,
-                      isOwner: myRole == 'owner',
-                    ),
+                    onPressed: () => _leaveGroup(ctx, group),
                     icon: Icon(
                       Icons.logout_rounded,
                       size: 18,
                       color: Theme.of(ctx).colorScheme.error,
                     ),
                     label: Text(
-                      myRole == 'owner' ? '解散群聊' : '退出群聊',
+                      '退出群聊',
                       style: TextStyle(color: Theme.of(ctx).colorScheme.error),
                     ),
                   ),

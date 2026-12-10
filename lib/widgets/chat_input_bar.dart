@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../theme/qingyu_theme.dart';
+import 'file_message_card.dart';
 
 /// 待发附件：选完先挂在输入胶囊上方，随文字一起发。
 class PendingAttachment {
@@ -333,7 +334,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
 
   Widget _pendingStrip(BuildContext context) {
     return SizedBox(
-      height: 74,
+      height: 82,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         padding: const EdgeInsets.fromLTRB(14, 2, 14, 6),
@@ -345,8 +346,8 @@ class _ChatInputBarState extends State<ChatInputBar> {
             clipBehavior: Clip.none,
             children: [
               Container(
-                width: 64,
-                height: 64,
+                width: 72,
+                height: 72,
                 decoration: BoxDecoration(
                   color: Haiwu.surface(context),
                   borderRadius: BorderRadius.circular(12),
@@ -377,11 +378,18 @@ class _ChatInputBarState extends State<ChatInputBar> {
                             const SizedBox(height: 2),
                             Text(
                               item.name,
-                              maxLines: 2,
+                              maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 9,
+                                color: Haiwu.textPrimary(context),
+                              ),
+                            ),
+                            Text(
+                              formatFileSize(item.bytes.length),
+                              style: TextStyle(
+                                fontSize: 8,
                                 color: Haiwu.textSecondary(context),
                               ),
                             ),

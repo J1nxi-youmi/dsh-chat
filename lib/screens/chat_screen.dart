@@ -13,6 +13,7 @@ import '../services/host_local_cache.dart';
 import '../theme/qingyu_theme.dart';
 import '../widgets/chat_input_bar.dart';
 import '../widgets/chat_message_list.dart';
+import '../widgets/file_message_card.dart';
 import '../widgets/haiwu_atoms.dart';
 import '../widgets/markdown_message.dart';
 import '../widgets/message_search_dialog.dart';
@@ -282,6 +283,7 @@ class _ChatPaneState extends State<ChatPane> {
           id: mediaId,
           kind: item.kind,
           name: item.name,
+          size: item.bytes.length,
         ));
         if (mounted) {
           setState(() {
@@ -1411,6 +1413,10 @@ class _ChatPaneState extends State<ChatPane> {
           (mine ? widget.backend.currentProfile?.avatarUrl : null),
     );
     final showName = !mine && _isGroup;
+    // 纯文件消息：卡片自带白底，不再套一层气泡。
+    final onlyFiles = msg.content.trim().isEmpty &&
+        msg.attachments.isNotEmpty &&
+        msg.attachments.every((a) => a.kind != 'image' && a.kind != 'voice');
 
     final avatar = GestureDetector(
       onTap: uid == null
@@ -1455,30 +1461,39 @@ class _ChatPaneState extends State<ChatPane> {
                     constraints: BoxConstraints(
                       maxWidth: MediaQuery.sizeOf(context).width * 0.72,
                     ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 9,
-                    ),
-                    decoration: BoxDecoration(
-                      color: mine
-                          ? Haiwu.mineBubble(context)
-                          : Haiwu.otherBubble(context),
-                      borderRadius: BorderRadius.only(
-                        // 小圆角贴着头像那一侧，头像在行的顶部。
-                        topLeft: Radius.circular(mine ? 16 : 5),
-                        topRight: Radius.circular(mine ? 5 : 16),
-                        bottomLeft: const Radius.circular(16),
-                        bottomRight: const Radius.circular(16),
-                      ),
-                      border: highlighted
-                          ? Border.all(color: Haiwu.accent(context), width: 1.6)
-                          : (!mine
-                              ? Border.all(
-                                  color: Haiwu.divider(context),
-                                  width: 0.6,
-                                )
-                              : null),
-                    ),
+                    padding: onlyFiles
+                        ? EdgeInsets.zero
+                        : const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 9,
+                          ),
+                    decoration: onlyFiles && !highlighted
+                        ? null
+                        : BoxDecoration(
+                            color: onlyFiles
+                                ? Colors.transparent
+                                : (mine
+                                    ? Haiwu.mineBubble(context)
+                                    : Haiwu.otherBubble(context)),
+                            borderRadius: onlyFiles
+                                ? BorderRadius.circular(12)
+                                : BorderRadius.only(
+                                    // 小圆角贴着头像那一侧，头像在行的顶部。
+                                    topLeft: Radius.circular(mine ? 16 : 5),
+                                    topRight: Radius.circular(mine ? 5 : 16),
+                                    bottomLeft: const Radius.circular(16),
+                                    bottomRight: const Radius.circular(16),
+                                  ),
+                            border: highlighted
+                                ? Border.all(
+                                    color: Haiwu.accent(context), width: 1.6)
+                                : (!mine && !onlyFiles
+                                    ? Border.all(
+                                        color: Haiwu.divider(context),
+                                        width: 0.6,
+                                      )
+                                    : null),
+                          ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
@@ -1547,33 +1562,16 @@ class _ChatPaneState extends State<ChatPane> {
           onTranscribe: () => _transcribeVoice(att.id),
         );
       default:
-        return InkWell(
+        return FileMessageCard(
+          name: att.name ?? '附件',
+          size: att.size,
+          progress: null,
           onTap: () {
             final uri = Uri.tryParse(url);
             if (uri != null) {
               launchUrl(uri, mode: LaunchMode.externalApplication);
             }
           },
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.insert_drive_file_outlined,
-                  size: 18, color: textColor),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  att.name ?? '附件',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: textColor,
-                    decoration: TextDecoration.underline,
-                  ),
-                ),
-              ),
-            ],
-          ),
         );
     }
   }

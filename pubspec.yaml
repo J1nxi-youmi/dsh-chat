@@ -16,6 +16,12 @@ dependencies:
   window_manager: ^0.5.1
   # 13.x 为联邦插件，Android 端沿用 flutter.compileSdkVersion，兼容 CI 构建。
   file_picker: ^13.3.3
+  # 语音按住说话 + 语音气泡播放（8 秒级短语音）
+  record: ^7.1.2
+  just_audio: ^0.10.6
+  path_provider: ^2.1.4
+  # 倒序消息列表：index 0 锚点判定「是否在底部」+ 搜索定位
+  scrollable_positioned_list: ^0.3.8
 
 dev_dependencies:
   flutter_test:

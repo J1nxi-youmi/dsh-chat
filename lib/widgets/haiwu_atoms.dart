@@ -1,0 +1,411 @@
+import 'package:flutter/material.dart';
+
+import '../theme/qingyu_theme.dart';
+
+/// Bot 徽章：紧凑圆角小标签。
+class BotBadge extends StatelessWidget {
+  const BotBadge({super.key, this.dense = false});
+
+  final bool dense;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: dense ? 4 : 5, vertical: 1),
+      decoration: BoxDecoration(
+        color: Haiwu.botBg,
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        'BOT',
+        style: TextStyle(
+          fontSize: dense ? 8 : 9,
+          height: 1.3,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.4,
+          color: Haiwu.botFg,
+        ),
+      ),
+    );
+  }
+}
+
+/// 头像右下角的在线绿点。
+class OnlineDot extends StatelessWidget {
+  const OnlineDot({super.key, this.size = 10, this.online = true});
+
+  final double size;
+  final bool online;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!online) return const SizedBox.shrink();
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: Haiwu.online,
+        shape: BoxShape.circle,
+        border: Border.all(color: Haiwu.surface(context), width: 1.6),
+      ),
+    );
+  }
+}
+
+/// 未读计数：圆形红点，超过 99 显示 99+。
+class UnreadBadge extends StatelessWidget {
+  const UnreadBadge({super.key, required this.count});
+
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    if (count <= 0) return const SizedBox.shrink();
+    final label = count > 99 ? '99+' : '$count';
+    return Container(
+      constraints: const BoxConstraints(minWidth: 18),
+      height: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      decoration: BoxDecoration(
+        color: Haiwu.unread,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 11,
+          height: 1.1,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+}
+
+/// 常驻圆角搜索框：高 38dp、圆角 19dp。
+class QingyuSearchField extends StatelessWidget {
+  const QingyuSearchField({
+    super.key,
+    required this.controller,
+    required this.hintText,
+    this.onChanged,
+    this.onSubmitted,
+    this.trailing,
+    this.autofocus = false,
+  });
+
+  final TextEditingController controller;
+  final String hintText;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final Widget? trailing;
+  final bool autofocus;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 38,
+      child: TextField(
+        controller: controller,
+        onChanged: onChanged,
+        onSubmitted: onSubmitted,
+        autofocus: autofocus,
+        textAlignVertical: TextAlignVertical.center,
+        style: TextStyle(fontSize: 14, color: Haiwu.textPrimary(context)),
+        decoration: InputDecoration(
+          isDense: true,
+          filled: true,
+          fillColor: Haiwu.surfaceAlt(context),
+          hintText: hintText,
+          hintStyle: TextStyle(fontSize: 14, color: Haiwu.textSecondary(context)),
+          prefixIcon: Icon(
+            Icons.search_rounded,
+            size: 18,
+            color: Haiwu.textSecondary(context),
+          ),
+          prefixIconConstraints: const BoxConstraints(minWidth: 36),
+          suffixIcon: trailing,
+          suffixIconConstraints: const BoxConstraints(minWidth: 34),
+          contentPadding: const EdgeInsets.symmetric(vertical: 9),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(19),
+            borderSide: BorderSide.none,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 时间分割线：居中浅灰圆角胶囊。
+class TimeCapsule extends StatelessWidget {
+  const TimeCapsule({super.key, required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+          decoration: BoxDecoration(
+            color: Haiwu.surfaceAlt(context),
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(fontSize: 11, color: Haiwu.textSecondary(context)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 分组白卡：16 圆角，组内 0.5dp 细分割线。
+class SectionCard extends StatelessWidget {
+  const SectionCard({super.key, required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      if (i > 0) {
+        rows.add(Padding(
+          padding: const EdgeInsets.only(left: 52),
+          child: Container(height: 0.5, color: Haiwu.divider(context)),
+        ));
+      }
+      rows.add(children[i]);
+    }
+    return Container(
+      decoration: BoxDecoration(
+        color: Haiwu.surface(context),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(children: rows),
+    );
+  }
+}
+
+/// 单行设置项：左侧图标、标题、右侧浅灰状态值与箭头。
+class SettingsRow extends StatelessWidget {
+  const SettingsRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.value,
+    this.onTap,
+    this.danger = false,
+    this.trailing,
+  });
+
+  final IconData icon;
+  final String title;
+  final String? value;
+  final VoidCallback? onTap;
+  final bool danger;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = danger ? const Color(0xFFE11D48) : Haiwu.textPrimary(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: onTap,
+      child: SizedBox(
+        height: 52,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Row(
+            children: [
+              Icon(
+                icon,
+                size: 20,
+                color: danger ? color : Haiwu.textSecondary(context),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 15, color: color),
+                ),
+              ),
+              if (value != null)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Text(
+                    value!,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Haiwu.textSecondary(context),
+                    ),
+                  ),
+                ),
+              if (trailing != null) ...[
+                const SizedBox(width: 6),
+                trailing!,
+              ] else if (onTap != null)
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: Haiwu.textSecondary(context),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 底部独立悬浮胶囊导航：消息 / 联系人 / 我的，严格单选高亮。
+class CapsuleTabBar extends StatelessWidget {
+  const CapsuleTabBar({
+    super.key,
+    required this.index,
+    required this.onChanged,
+    this.unreadCount = 0,
+    this.contactBadgeCount = 0,
+  });
+
+  final int index;
+  final ValueChanged<int> onChanged;
+  final int unreadCount;
+  final int contactBadgeCount;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 58,
+      decoration: BoxDecoration(
+        color: Haiwu.surface(context),
+        borderRadius: BorderRadius.circular(29),
+        boxShadow: Haiwu.capsuleShadow(context),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+      child: Row(
+        children: [
+          _item(context, 0, Icons.chat_bubble_outline_rounded,
+              Icons.chat_bubble_rounded, '消息', unreadCount),
+          _item(context, 1, Icons.people_outline_rounded, Icons.people_rounded,
+              '联系人', contactBadgeCount),
+          _item(context, 2, Icons.person_outline_rounded, Icons.person_rounded,
+              '我的', 0),
+        ],
+      ),
+    );
+  }
+
+  Widget _item(
+    BuildContext context,
+    int i,
+    IconData icon,
+    IconData activeIcon,
+    String label,
+    int badge,
+  ) {
+    final selected = index == i;
+    final accent = Haiwu.accent(context);
+    final color = selected ? accent : Haiwu.textSecondary(context);
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => onChanged(i),
+        child: Container(
+          decoration: BoxDecoration(
+            color: selected
+                ? accent.withValues(alpha: 0.10)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(22),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(selected ? activeIcon : icon, size: 20, color: color),
+                  if (badge > 0)
+                    Positioned(
+                      top: -5,
+                      right: -9,
+                      child: UnreadBadge(count: badge),
+                    ),
+                ],
+              ),
+              if (selected) ...[
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 空态占位。
+class EmptyHint extends StatelessWidget {
+  const EmptyHint({super.key, required this.text, this.icon});
+
+  final String text;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 34, color: Haiwu.textSecondary(context)),
+            const SizedBox(height: 10),
+          ],
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13, color: Haiwu.textSecondary(context)),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 时间文案：今天只给时分，昨天给「昨天」，更早给月日。
+String formatCapsuleTime(DateTime dt) {
+  final now = DateTime.now();
+  final local = dt.toLocal();
+  String two(int v) => v.toString().padLeft(2, '0');
+  final sameDay = local.year == now.year &&
+      local.month == now.month &&
+      local.day == now.day;
+  if (sameDay) return '${two(local.hour)}:${two(local.minute)}';
+  final yesterday = now.subtract(const Duration(days: 1));
+  if (local.year == yesterday.year &&
+      local.month == yesterday.month &&
+      local.day == yesterday.day) {
+    return '昨天 ${two(local.hour)}:${two(local.minute)}';
+  }
+  if (local.year == now.year) {
+    return '${local.month}月${local.day}日 ${two(local.hour)}:${two(local.minute)}';
+  }
+  return '${local.year}/${local.month}/${local.day} ${two(local.hour)}:${two(local.minute)}';
+}

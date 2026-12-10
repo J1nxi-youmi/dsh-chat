@@ -6,13 +6,14 @@ import '../backend/qingyu_backend.dart';
 import '../models/models.dart';
 import '../services/host_local_cache.dart';
 import '../theme/qingyu_theme.dart';
+import '../widgets/haiwu_atoms.dart';
 import '../widgets/profile_dialog.dart';
 import '../widgets/user_avatar.dart';
 import 'chat_screen.dart';
 import 'contacts_screen.dart';
 import 'settings_screen.dart';
 
-/// 响应式主界面：宽屏（桌面端）双栏布局，窄屏（移动端）单栏会话列表 + 聊天页。
+/// 响应式主界面：宽屏（桌面端）双栏布局，窄屏（移动端）三 Tab + 悬浮胶囊导航。
 class HomeShell extends StatefulWidget {
   const HomeShell({
     super.key,
@@ -43,8 +44,9 @@ class _HomeShellState extends State<HomeShell> {
   final TextEditingController _roomSearchController = TextEditingController();
   String _roomQuery = '';
   String? _selectedId;
-  int _mobileTabIndex = 0;
+  int _tabIndex = 0;
   int _pendingFriendCount = 0;
+  int _contactsRevision = 0;
   bool _loading = true;
   String? _errorText;
 
@@ -87,11 +89,11 @@ class _HomeShellState extends State<HomeShell> {
       }
     }
     setState(() {
-      _mobileTabIndex = 0;
+      _tabIndex = 0;
       _selectedId = roomId;
     });
-    if (target != null && MediaQuery.of(context).size.width < 760) {
-      Navigator.of(context).push(
+    if (target != null && MediaQuery.sizeOf(context).width < 760) {
+      await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => ChatScreen(
             backend: widget.backend,
@@ -136,6 +138,7 @@ class _HomeShellState extends State<HomeShell> {
       setState(() {
         _conversations = list;
         _loading = false;
+        _errorText = null;
         if (_selectedId == null ||
             !visible.any((item) => item.id == _selectedId)) {
           _selectedId = visible.isNotEmpty ? visible.first.id : null;
@@ -155,30 +158,67 @@ class _HomeShellState extends State<HomeShell> {
       context: context,
       builder: (_) => ProfileDialog(backend: widget.backend),
     );
-    if (updated == true && mounted) {
-      setState(() {});
-    }
+    if (updated == true && mounted) setState(() {});
   }
 
-  void _openSettings() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => SettingsScreen(
-          backend: widget.backend,
-          appVersion: widget.appVersion,
-          themeController: widget.themeController,
-          onSwitchServer: widget.onSwitchServer,
-          onLogout: widget.onLogout,
-          onPasswordChanged: widget.onPasswordChanged,
+  Future<void> _openCreateMenu() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.person_add_alt_1_rounded),
+              title: const Text('添加好友'),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                await openAddFriendDialog(context, widget.backend);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.group_add_outlined),
+              title: const Text('发起群聊'),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                List<UserProfile> friends = const <UserProfile>[];
+                try {
+                  friends = (await widget.backend.fetchFriends()).friends;
+                } catch (_) {}
+                if (!mounted) return;
+                final roomId = await openCreateGroupDialog(
+                  context,
+                  widget.backend,
+                  friends,
+                );
+                if (roomId != null && roomId.isNotEmpty) {
+                  await _openRoomById(roomId);
+                }
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
         ),
       ),
     );
   }
 
   String _formatTime(DateTime dt) {
-    final h = dt.hour.toString().padLeft(2, '0');
-    final m = dt.minute.toString().padLeft(2, '0');
-    return '$h:$m';
+    final local = dt.toLocal();
+    final now = DateTime.now();
+    final sameDay = local.year == now.year &&
+        local.month == now.month &&
+        local.day == now.day;
+    String two(int v) => v.toString().padLeft(2, '0');
+    if (sameDay) return '${two(local.hour)}:${two(local.minute)}';
+    final yesterday = now.subtract(const Duration(days: 1));
+    if (local.year == yesterday.year &&
+        local.month == yesterday.month &&
+        local.day == yesterday.day) {
+      return '昨天';
+    }
+    return '${local.month}/${local.day}';
   }
 
   Conversation? get _selectedConversation {
@@ -189,99 +229,82 @@ class _HomeShellState extends State<HomeShell> {
     return null;
   }
 
+  List<Conversation> get _visibleConversations => _conversations
+      .where((c) => !_hiddenRoomIds.contains(c.id))
+      .where((c) {
+        final q = _roomQuery.trim().toLowerCase();
+        if (q.isEmpty) return true;
+        return c.title.toLowerCase().contains(q);
+      })
+      .toList();
+
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final isDesktop = constraints.maxWidth >= 760;
         if (!isDesktop) {
-          final groups = _conversations
-              .where((c) => c.type == ConversationType.group)
-              .toList();
-          final totalUnread = _conversations.fold<int>(
-            0,
-            (sum, c) => sum + c.unreadCount,
-          );
           return Scaffold(
-            appBar: _buildAppBar(context),
-            body: _mobileTabIndex == 0
-                ? _buildConversationList(isDesktop: false)
-                : ContactsView(
-                    backend: widget.backend,
-                    groups: groups,
-                    onOpenRoom: (roomId) => _openRoomById(roomId),
-                    onRefreshNeeded: () => _loadConversations(silent: true),
-                    onPendingCountChanged: (count) {
-                      if (mounted) setState(() => _pendingFriendCount = count);
-                    },
-                  ),
-            bottomNavigationBar: NavigationBar(
-              selectedIndex: _mobileTabIndex,
-              onDestinationSelected: (idx) =>
-                  setState(() => _mobileTabIndex = idx),
-              destinations: <NavigationDestination>[
-                NavigationDestination(
-                  icon: totalUnread > 0
-                      ? Badge(
-                          label: Text('$totalUnread'),
-                          child: const Icon(Icons.chat_bubble_outline),
-                        )
-                      : const Icon(Icons.chat_bubble_outline),
-                  selectedIcon: totalUnread > 0
-                      ? Badge(
-                          label: Text('$totalUnread'),
-                          child: const Icon(Icons.chat_bubble),
-                        )
-                      : const Icon(Icons.chat_bubble),
-                  label: '消息',
+            backgroundColor: Haiwu.canvas(context),
+            extendBody: true,
+            body: IndexedStack(
+              index: _tabIndex,
+              children: [
+                _buildMessagesPage(context),
+                ContactsView(
+                  key: ValueKey<int>(_contactsRevision),
+                  backend: widget.backend,
+                  groups: _conversations
+                      .where((c) => c.type == ConversationType.group)
+                      .toList(),
+                  onOpenRoom: (roomId) => _openRoomById(roomId),
+                  onRefreshNeeded: () => _loadConversations(silent: true),
+                  onPendingCountChanged: (count) {
+                    if (mounted && count != _pendingFriendCount) {
+                      setState(() => _pendingFriendCount = count);
+                    }
+                  },
                 ),
-                NavigationDestination(
-                  icon: _pendingFriendCount > 0
-                      ? Badge(
-                          label: Text('$_pendingFriendCount'),
-                          child: const Icon(Icons.contacts_outlined),
-                        )
-                      : const Icon(Icons.contacts_outlined),
-                  selectedIcon: _pendingFriendCount > 0
-                      ? Badge(
-                          label: Text('$_pendingFriendCount'),
-                          child: const Icon(Icons.contacts),
-                        )
-                      : const Icon(Icons.contacts),
-                  label: '联系人',
+                MyView(
+                  backend: widget.backend,
+                  appVersion: widget.appVersion,
+                  themeController: widget.themeController,
+                  onSwitchServer: widget.onSwitchServer,
+                  onLogout: widget.onLogout,
+                  onPasswordChanged: widget.onPasswordChanged,
                 ),
               ],
+            ),
+            bottomNavigationBar: SafeArea(
+              minimum: const EdgeInsets.fromLTRB(28, 0, 28, 8),
+              child: CapsuleTabBar(
+                index: _tabIndex,
+                onChanged: (i) => setState(() => _tabIndex = i),
+                unreadCount: _totalUnread,
+                contactBadgeCount: _pendingFriendCount,
+              ),
             ),
           );
         }
 
         final selected = _selectedConversation;
         return Scaffold(
+          backgroundColor: Haiwu.canvas(context),
           body: Row(
             children: [
               SizedBox(
-                width: 310,
-                child: Column(
-                  children: [
-                    _buildAppBar(context),
-                    const Divider(height: 1),
-                    Expanded(child: _buildConversationList(isDesktop: true)),
-                  ],
+                width: 320,
+                child: Container(
+                  color: Haiwu.surface(context),
+                  child: _buildMessagesPage(context),
                 ),
               ),
-              const VerticalDivider(width: 1),
+              Container(width: 0.5, color: Haiwu.divider(context)),
               Expanded(
                 child: selected == null
-                    ? Center(
-                        child: Text(
-                          '选择一个会话开始聊天',
-                          style:
-                              Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .onSurfaceVariant,
-                                  ),
-                        ),
+                    ? EmptyHint(
+                        icon: Icons.chat_bubble_outline_rounded,
+                        text: '选一个会话开始聊天',
                       )
                     : ChatPane(
                         key: ValueKey<String>(selected.id),
@@ -296,60 +319,87 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  PreferredSizeWidget _buildAppBar(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final server = widget.backend.serverInfo;
-    final profile = widget.backend.currentProfile;
+  int get _totalUnread =>
+      _conversations.fold<int>(0, (sum, c) => sum + c.unreadCount);
+
+  Widget _buildMessagesPage(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildHeader(context),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          child: QingyuSearchField(
+            controller: _roomSearchController,
+            hintText: '搜索会话或联系人',
+            onChanged: (v) => setState(() => _roomQuery = v),
+            trailing: _roomQuery.isEmpty
+                ? null
+                : IconButton(
+                    padding: EdgeInsets.zero,
+                    icon: const Icon(Icons.close_rounded, size: 16),
+                    onPressed: () {
+                      _roomSearchController.clear();
+                      setState(() => _roomQuery = '');
+                    },
+                  ),
+          ),
+        ),
+        Expanded(child: _buildConversationList(context)),
+      ],
+    );
+  }
+
+  Widget _buildHeader(BuildContext context) {
     final session = widget.backend.currentSession;
-    final displayName =
-        profile?.displayName ?? session?.displayName ?? session?.uid ?? '';
+    final profile = widget.backend.currentProfile;
     final avatarUrl = widget.backend.resolveMediaUrl(
       profile?.avatarUrl ?? session?.avatarUrl,
     );
-
-    return AppBar(
-      titleSpacing: 12,
-      title: Row(
-        children: [
-          Tooltip(
-            message: '编辑个人资料',
-            child: InkWell(
-              borderRadius: BorderRadius.circular(20),
-              onTap: _openProfile,
-              child: QingyuAvatar(imageUrl: avatarUrl, size: 34),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  displayName.isEmpty ? '青屿' : displayName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+    return SafeArea(
+      bottom: false,
+      child: SizedBox(
+        height: 54,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
+          child: Row(
+            children: [
+              GestureDetector(
+                onTap: _openProfile,
+                child: QingyuAvatar(imageUrl: avatarUrl, size: 34),
+              ),
+              const SizedBox(width: 10),
+              Text(
+                '青屿 IM',
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                  color: Haiwu.textPrimary(context),
                 ),
-                Text(
-                  server.name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: colors.onSurfaceVariant,
-                  ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                width: 7,
+                height: 7,
+                decoration: const BoxDecoration(
+                  color: Haiwu.online,
+                  shape: BoxShape.circle,
                 ),
-              ],
-            ),
+              ),
+              const Spacer(),
+              IconButton(
+                tooltip: '添加好友或发起群聊',
+                onPressed: _openCreateMenu,
+                icon: Icon(
+                  Icons.add_rounded,
+                  size: 24,
+                  color: Haiwu.textSecondary(context),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
-      actions: [
-        IconButton(
-          tooltip: '设置',
-          onPressed: _openSettings,
-          icon: const Icon(Icons.settings_outlined),
         ),
-      ],
+      ),
     );
   }
 
@@ -405,10 +455,7 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
-  Widget _buildConversationList({required bool isDesktop}) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-
+  Widget _buildConversationList(BuildContext context) {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
@@ -419,10 +466,14 @@ class _HomeShellState extends State<HomeShell> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.error_outline_rounded, size: 40, color: colors.error),
-              const SizedBox(height: 12),
+              Icon(
+                Icons.error_outline_rounded,
+                size: 36,
+                color: Theme.of(context).colorScheme.error,
+              ),
+              const SizedBox(height: 10),
               Text(_errorText!, textAlign: TextAlign.center),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               FilledButton.tonal(
                 onPressed: _loadConversations,
                 child: const Text('重试'),
@@ -433,152 +484,146 @@ class _HomeShellState extends State<HomeShell> {
       );
     }
 
-    final q = _roomQuery.trim().toLowerCase();
-    final visibleList = _conversations.where((c) {
-      if (_hiddenRoomIds.contains(c.id)) return false;
-      if (q.isEmpty) return true;
-      return c.title.toLowerCase().contains(q) ||
-          c.id.toLowerCase().contains(q);
-    }).toList();
-
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-          child: TextField(
-            controller: _roomSearchController,
-            onChanged: (v) => setState(() => _roomQuery = v),
-            decoration: InputDecoration(
-              hintText: '搜索会话...',
-              prefixIcon: const Icon(Icons.search, size: 20),
-              suffixIcon: _roomQuery.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.close, size: 18),
-                      onPressed: () {
-                        _roomSearchController.clear();
-                        setState(() => _roomQuery = '');
-                      },
-                    ),
-              isDense: true,
-              filled: true,
-              fillColor: colors.surfaceContainerHighest,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-                borderSide: BorderSide.none,
-              ),
-            ),
+    final visible = _visibleConversations;
+    if (visible.isEmpty) {
+      return ListView(
+        children: [
+          const SizedBox(height: 120),
+          EmptyHint(
+            icon: Icons.forum_outlined,
+            text: _roomQuery.isEmpty ? '还没有会话' : '没有匹配的会话',
           ),
-        ),
-        Expanded(
-          child: visibleList.isEmpty
-              ? RefreshIndicator(
-                  onRefresh: _loadConversations,
-                  child: ListView(
+        ],
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _loadConversations,
+      child: ListView.builder(
+        padding: const EdgeInsets.only(bottom: 100),
+        itemCount: visible.length,
+        itemBuilder: (context, index) =>
+            _conversationRow(context, visible[index], index == 0),
+      ),
+    );
+  }
+
+  Widget _conversationRow(
+    BuildContext context,
+    Conversation conv,
+    bool first,
+  ) {
+    final isGroup = conv.type == ConversationType.group;
+    final selected =
+        MediaQuery.sizeOf(context).width >= 760 && conv.id == _selectedId;
+    final isBot = !isGroup && (conv.peerUid ?? 0) >= 90001;
+    final avatarUrl = widget.backend.resolveMediaUrl(conv.avatarUrl);
+
+    return Material(
+      color: selected
+          ? Haiwu.brand.withValues(alpha: 0.07)
+          : Colors.transparent,
+      child: InkWell(
+        onTap: () {
+          if (MediaQuery.sizeOf(context).width >= 760) {
+            setState(() => _selectedId = conv.id);
+          } else {
+            Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => ChatScreen(
+                  backend: widget.backend,
+                  conversation: conv,
+                ),
+              ),
+            );
+          }
+        },
+        onLongPress: () => _showRoomMenu(conv),
+        child: SizedBox(
+          height: 68,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    QingyuAvatar(
+                      imageUrl: avatarUrl,
+                      size: 46,
+                      isGroup: isGroup,
+                    ),
+                    Positioned(
+                      right: 1,
+                      bottom: 1,
+                      child: OnlineDot(online: isBot || isGroup),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      SizedBox(
-                        height: 240,
-                        child: Center(
-                          child: Text(
-                            _roomQuery.isEmpty ? '暂无会话' : '没有匹配的会话',
-                            style: theme.textTheme.bodyMedium?.copyWith(
-                              color: colors.onSurfaceVariant,
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              conv.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: conv.unreadCount > 0
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                                color: Haiwu.textPrimary(context),
+                              ),
                             ),
                           ),
-                        ),
+                          if (isBot) ...[
+                            const SizedBox(width: 6),
+                            const BotBadge(dense: true),
+                          ],
+                          const Spacer(),
+                          Text(
+                            _formatTime(conv.lastMessageAt),
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: Haiwu.textSecondary(context),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              conv.lastMessagePreview,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Haiwu.textSecondary(context),
+                              ),
+                            ),
+                          ),
+                          if (conv.unreadCount > 0) ...[
+                            const SizedBox(width: 8),
+                            UnreadBadge(count: conv.unreadCount),
+                          ],
+                        ],
                       ),
                     ],
                   ),
-                )
-              : RefreshIndicator(
-                  onRefresh: _loadConversations,
-                  child: ListView.separated(
-                    itemCount: visibleList.length,
-                    separatorBuilder: (_, _) =>
-                        const Divider(height: 1, indent: 74),
-                    itemBuilder: (context, index) {
-                      final conv = visibleList[index];
-                      final isGroup = conv.type == ConversationType.group;
-                      final selected = isDesktop && conv.id == _selectedId;
-                      final convAvatar =
-                          widget.backend.resolveMediaUrl(conv.avatarUrl);
-
-                      return ListTile(
-                        selected: selected,
-                        selectedTileColor:
-                            colors.secondaryContainer.withValues(alpha: 0.45),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 6,
-                        ),
-                        leading: QingyuAvatar(
-                          imageUrl: convAvatar,
-                          size: 44,
-                          isGroup: isGroup,
-                        ),
-                        title: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                conv.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(
-                              _formatTime(conv.lastMessageAt),
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                        subtitle: Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  conv.lastMessagePreview,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.textTheme.bodyMedium?.copyWith(
-                                    color: colors.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                              if (conv.unreadCount > 0) ...[
-                                const SizedBox(width: 8),
-                                Badge(label: Text('${conv.unreadCount}')),
-                              ],
-                            ],
-                          ),
-                        ),
-                        onLongPress: () => _showRoomMenu(conv),
-                        onTap: () {
-                          if (isDesktop) {
-                            setState(() => _selectedId = conv.id);
-                          } else {
-                            Navigator.of(context).push(
-                              MaterialPageRoute<void>(
-                                builder: (_) => ChatScreen(
-                                  backend: widget.backend,
-                                  conversation: conv,
-                                ),
-                              ),
-                            );
-                          }
-                        },
-                      );
-                    },
-                  ),
                 ),
+              ],
+            ),
+          ),
         ),
-      ],
+      ),
     );
   }
 }

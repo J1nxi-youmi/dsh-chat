@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../backend/qingyu_backend.dart';
 import '../models/models.dart';
+import '../services/file_actions.dart';
 import '../services/host_local_cache.dart';
 import '../theme/qingyu_theme.dart';
 import '../widgets/chat_input_bar.dart';
@@ -27,7 +28,7 @@ const List<String> _commonEmojis = <String>[
   '❤️', '💚', '✨', '🌟', '🌙', '☕', '🍵', '🐱',
 ];
 
-enum _BubbleAction { copy, reply, recall, localDelete, save, transcribe }
+enum _BubbleAction { copy, reply, recall, localDelete, copyMedia, save, transcribe }
 
 class ChatScreen extends StatelessWidget {
   const ChatScreen({
@@ -418,7 +419,9 @@ class _ChatPaneState extends State<ChatPane> {
         ('引用回复', Icons.reply_rounded, _BubbleAction.reply),
       if (hasVoice) ('语音转文字', Icons.text_fields_rounded, _BubbleAction.transcribe),
       if (hasImage || hasFile)
-        ('保存到本机', Icons.download_rounded, _BubbleAction.save),
+        ('复制', Icons.copy_all_rounded, _BubbleAction.copyMedia),
+      if (hasImage || hasFile)
+        ('保存', Icons.download_rounded, _BubbleAction.save),
       if (msg.isMine && !msg.recalled)
         ('撤回消息', Icons.undo_rounded, _BubbleAction.recall),
       ('仅本地删除', Icons.delete_outline_rounded, _BubbleAction.localDelete),
@@ -492,6 +495,8 @@ class _ChatPaneState extends State<ChatPane> {
         for (final att in msg.attachments.where((a) => a.kind == 'voice')) {
           await _transcribeVoice(att.id);
         }
+      case _BubbleAction.copyMedia:
+        await _copyAttachment(msg);
       case _BubbleAction.save:
         await _saveAttachments(msg);
       case _BubbleAction.recall:
@@ -503,46 +508,41 @@ class _ChatPaneState extends State<ChatPane> {
     }
   }
 
-  Future<void> _saveAttachments(ChatMessage msg) async {
+  MessageAttachment? _primaryAttachment(ChatMessage msg) {
+    for (final att in msg.attachments) {
+      if (att.kind != 'voice') return att;
+    }
+    return null;
+  }
+
+  Future<void> _copyAttachment(ChatMessage msg) async {
+    final att = _primaryAttachment(msg);
+    if (att == null) return;
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      final folder = Directory('${dir.path}/qingyu_downloads');
-      if (!await folder.exists()) {
-        await folder.create(recursive: true);
-      }
-      var saved = 0;
-      for (final att in msg.attachments) {
-        final url = widget.backend.resolveProtectedMediaUrl(att.id);
-        final client = HttpClient();
-        try {
-          final request = await client.getUrl(Uri.parse(url));
-          final response = await request.close();
-          if (response.statusCode != 200) continue;
-          final bytes = await consolidateHttpResponse(response);
-          final name = att.name ?? 'qingyu_${att.id}';
-          final file = File('${folder.path}/$name');
-          await file.writeAsBytes(bytes);
-          saved++;
-        } finally {
-          client.close();
-        }
-      }
-      if (saved > 0) {
-        _toast('已保存 $saved 个文件到 ${folder.path}');
-      } else {
-        _toast('保存失败');
-      }
+      final result = await ChatFileActions.copy(
+        widget.backend.resolveProtectedMediaUrl(att.id),
+        isImage: att.kind == 'image',
+        name: att.name ?? 'attachment',
+      );
+      _toast(result);
     } catch (e) {
       _toast(e.toString().replaceFirst('Exception: ', ''));
     }
   }
 
-  Future<List<int>> consolidateHttpResponse(HttpClientResponse response) async {
-    final chunks = <int>[];
-    await for (final chunk in response) {
-      chunks.addAll(chunk);
+  Future<void> _saveAttachments(ChatMessage msg) async {
+    final att = _primaryAttachment(msg);
+    if (att == null) return;
+    try {
+      final result = await ChatFileActions.save(
+        widget.backend.resolveProtectedMediaUrl(att.id),
+        att.name ?? 'attachment',
+        att.mime,
+      );
+      _toast(result);
+    } catch (e) {
+      _toast(e.toString().replaceFirst('Exception: ', ''));
     }
-    return chunks;
   }
 
   Future<void> _recallMessage(ChatMessage msg) async {

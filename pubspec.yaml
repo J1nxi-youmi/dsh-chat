@@ -20,6 +20,8 @@ dependencies:
   record: ^7.1.2
   just_audio: ^0.10.6
   path_provider: ^2.1.4
+  # 桌面端把图片/文件写进系统剪贴板（复制）
+  pasteboard: ^0.6.0
   # 倒序消息列表：index 0 锚点判定「是否在底部」+ 搜索定位
   scrollable_positioned_list: ^0.3.8
 

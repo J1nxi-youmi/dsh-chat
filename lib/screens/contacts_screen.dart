@@ -158,7 +158,8 @@ Future<String?> openCreateGroupDialog(
                         itemCount: friends.length,
                         itemBuilder: (_, i) {
                           final f = friends[i];
-                                                final checked = selected.contains(uid);
+                          final uid = int.tryParse(f.uid) ?? 0;
+                          final checked = selected.contains(uid);
                           return CheckboxListTile(
                             dense: true,
                             contentPadding: EdgeInsets.zero,

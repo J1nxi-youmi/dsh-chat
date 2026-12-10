@@ -182,7 +182,10 @@ class _ChatPaneState extends State<ChatPane> {
         _scrollController.scrollToBottom(settle: true);
         if (mounted) setState(() => _unseen = 0);
       } else if (newLast > previousLast && !_atBottom) {
-        setState(() => _unseen += newLast - previousLast);
+        final fresh = list
+            .where((m) => m.seq > previousLast && !m.isMine)
+            .length;
+        if (fresh > 0) setState(() => _unseen += fresh);
       }
     } catch (e) {
       if (!mounted) return;
@@ -297,6 +300,13 @@ class _ChatPaneState extends State<ChatPane> {
         _pending.clear();
       });
       await _loadMessages(silent: true);
+      _scrollController.scrollToBottom(settle: true);
+      if (mounted) {
+        setState(() {
+          _unseen = 0;
+          _atBottom = true;
+        });
+      }
     } catch (e) {
       if (!mounted) return;
       _toast(e.toString().replaceFirst('Exception: ', ''));
@@ -329,6 +339,13 @@ class _ChatPaneState extends State<ChatPane> {
       if (!mounted) return;
       _inputController.clear();
       await _loadMessages(silent: true);
+      _scrollController.scrollToBottom(settle: true);
+      if (mounted) {
+        setState(() {
+          _unseen = 0;
+          _atBottom = true;
+        });
+      }
     } catch (e) {
       if (!mounted) return;
       _toast(e.toString().replaceFirst('Exception: ', ''));

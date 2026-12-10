@@ -495,13 +495,20 @@ class _HomeShellState extends State<HomeShell> {
       );
     }
 
-    return RefreshIndicator(
-      onRefresh: _loadConversations,
-      child: ListView.builder(
-        padding: const EdgeInsets.only(bottom: 100),
-        itemCount: visible.length,
-        itemBuilder: (context, index) =>
-            _conversationRow(context, visible[index], index == 0),
+    return Container(
+      color: Haiwu.surface(context),
+      child: RefreshIndicator(
+        onRefresh: _loadConversations,
+        child: ListView.separated(
+          padding: const EdgeInsets.only(bottom: 100),
+          itemCount: visible.length,
+          separatorBuilder: (_, _) => Padding(
+            padding: const EdgeInsets.only(left: 72),
+            child: Container(height: 0.5, color: Haiwu.divider(context)),
+          ),
+          itemBuilder: (context, index) =>
+              _conversationRow(context, visible[index], index == 0),
+        ),
       ),
     );
   }

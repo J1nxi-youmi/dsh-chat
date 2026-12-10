@@ -78,6 +78,7 @@ class _ChatPaneState extends State<ChatPane> {
   List<ChatMessage> _messages = const <ChatMessage>[];
   Set<String> _hiddenMsgIds = <String>{};
   List<CustomSticker> _stickers = const <CustomSticker>[];
+  List<String> _recentStickerIds = const <String>[];
   final Map<String, String> _transcripts = <String, String>{};
   final Set<String> _transcribingIds = <String>{};
   final List<PendingAttachment> _pending = <PendingAttachment>[];
@@ -116,10 +117,12 @@ class _ChatPaneState extends State<ChatPane> {
     final hidden = await _cache.loadHiddenMessages();
     final stickers = await _cache.loadStickers();
     final transcripts = await _cache.loadTranscripts();
+    final recent = await _cache.loadRecentStickers();
     if (!mounted) return;
     setState(() {
       _hiddenMsgIds = hidden;
       _stickers = stickers;
+      _recentStickerIds = recent;
       _transcripts.addAll(transcripts);
     });
   }
@@ -857,178 +860,232 @@ class _ChatPaneState extends State<ChatPane> {
   }
 
   Future<void> _openStickerSheet() async {
-    int tab = 0;
+    int tab = 1;
+    final searchCtrl = TextEditingController();
+    String query = '';
+
+    Widget grid(List<CustomSticker> items, {required bool deletable, required StateSetter setLocal}) {
+      return GridView.builder(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 5,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+        ),
+        itemCount: items.length,
+        itemBuilder: (_, idx) {
+          final s = items[idx];
+          final url = widget.backend.resolveProtectedMediaUrl(s.mediaId);
+          return InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () {
+              Navigator.of(context).pop();
+              _sendSticker(s);
+            },
+            onLongPress: deletable
+                ? () async {
+                    final next =
+                        _stickers.where((item) => item.id != s.id).toList();
+                    if (mounted) setState(() => _stickers = next);
+                    setLocal(() {});
+                    await _cache.saveStickers(next);
+                  }
+                : null,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.network(
+                url,
+                fit: BoxFit.cover,
+                errorBuilder: (_, _, _) => Container(
+                  color: Haiwu.surfaceAlt(context),
+                  child: Icon(
+                    Icons.broken_image_outlined,
+                    size: 18,
+                    color: Haiwu.textSecondary(context),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    }
+
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => SafeArea(
-          child: SizedBox(
-            height: 330,
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    children: [
-                      ChoiceChip(
-                        label: const Text('常用 Emoji'),
-                        selected: tab == 0,
-                        onSelected: (_) => setLocal(() => tab = 0),
-                      ),
-                      const SizedBox(width: 8),
-                      ChoiceChip(
-                        label: Text('我的表情 (${_stickers.length})'),
-                        selected: tab == 1,
-                        onSelected: (_) => setLocal(() => tab = 1),
-                      ),
-                      const Spacer(),
-                      if (tab == 1)
-                        TextButton.icon(
-                          onPressed: () async {
-                            final files = await FilePicker.pickFiles(
-                              type: FileType.image,
-                            );
-                            if (files.isEmpty) return;
-                            final f = files.first;
-                            final path = f.path;
-                            if (path == null || path.isEmpty) return;
-                            final bytes = await File(path).readAsBytes();
-                            if (bytes.isEmpty || bytes.length > 5 * 1024 * 1024) {
-                              return;
-                            }
-                            final lower = f.name.toLowerCase();
-                            final ct = lower.endsWith('.png')
-                                ? 'image/png'
-                                : lower.endsWith('.webp')
-                                    ? 'image/webp'
-                                    : 'image/jpeg';
-                            try {
-                              final att = await widget.backend.uploadMedia(
-                                bytes: bytes,
-                                filename: f.name,
-                                kind: 'image',
-                                contentType: ct,
-                              );
-                              final item = CustomSticker(
-                                id: '${DateTime.now().millisecondsSinceEpoch}',
-                                mediaId: att.id,
-                                name: f.name,
-                                createdAt:
-                                    DateTime.now().millisecondsSinceEpoch,
-                              );
-                              final next = <CustomSticker>[item, ..._stickers];
-                              if (mounted) setState(() => _stickers = next);
-                              if (ctx.mounted) setLocal(() {});
-                              await _cache.saveStickers(next);
-                            } catch (_) {}
-                          },
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text('添加'),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: tab == 0
-                      ? GridView.builder(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          gridDelegate:
-                              const SliverGridDelegateWithFixedCrossAxisCount(
-                            crossAxisCount: 8,
-                            mainAxisSpacing: 4,
-                            crossAxisSpacing: 4,
-                          ),
-                          itemCount: _commonEmojis.length,
-                          itemBuilder: (_, idx) {
-                            final e = _commonEmojis[idx];
-                            return InkWell(
-                              borderRadius: BorderRadius.circular(8),
-                              onTap: () {
-                                final text = _inputController.text;
-                                _inputController.value = TextEditingValue(
-                                  text: '$text$e',
-                                  selection: TextSelection.collapsed(
-                                    offset: text.length + e.length,
-                                  ),
-                                );
-                              },
-                              child: Center(
-                                child: Text(
-                                  e,
-                                  style: const TextStyle(fontSize: 22),
-                                ),
-                              ),
-                            );
-                          },
-                        )
-                      : _stickers.isEmpty
-                          ? const Center(
-                              child: Text('暂无自定义表情，点右上角「添加」上传图片'),
-                            )
-                          : GridView.builder(
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 16),
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 4,
-                                mainAxisSpacing: 8,
-                                crossAxisSpacing: 8,
-                              ),
-                              itemCount: _stickers.length,
-                              itemBuilder: (_, idx) {
-                                final s = _stickers[idx];
-                                final url = widget.backend
-                                    .resolveProtectedMediaUrl(s.mediaId);
-                                return InkWell(
-                                  borderRadius: BorderRadius.circular(10),
-                                  onTap: () async {
-                                    Navigator.of(ctx).pop();
-                                    try {
-                                      await widget.backend.sendMessage(
-                                        conversationId:
-                                            widget.conversation.id,
-                                        content: '',
-                                        attachments: <MessageAttachment>[
-                                          MessageAttachment(
-                                            id: s.mediaId,
-                                            kind: 'image',
-                                            name: s.name,
-                                          ),
-                                        ],
-                                      );
-                                      await _loadMessages(silent: true);
-                                    } catch (e) {
-                                      _toast(e
-                                          .toString()
-                                          .replaceFirst('Exception: ', ''));
-                                    }
-                                  },
-                                  onLongPress: () async {
-                                    final next = _stickers
-                                        .where((item) => item.id != s.id)
-                                        .toList();
-                                    if (mounted) {
-                                      setState(() => _stickers = next);
-                                    }
-                                    if (ctx.mounted) setLocal(() {});
-                                    await _cache.saveStickers(next);
-                                  },
-                                  child: ClipRRect(
-                                    borderRadius: BorderRadius.circular(10),
-                                    child: Image.network(url, fit: BoxFit.cover),
-                                  ),
-                                );
-                              },
+      isScrollControlled: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final recent = <CustomSticker>[
+            for (final id in _recentStickerIds)
+              ..._stickers.where((s) => s.id == id),
+          ];
+          final mine = _stickers.where((s) {
+            if (query.trim().isEmpty) return true;
+            return s.name.toLowerCase().contains(query.trim().toLowerCase());
+          }).toList();
+
+          return SafeArea(
+            child: SizedBox(
+              height: 380,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+                    child: Row(
+                      children: [
+                        for (final item in <(int, String)>[(0, '常用 Emoji'), (1, '最近'), (2, '我的表情')])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: ChoiceChip(
+                              label: Text(item.$2),
+                              selected: tab == item.$1,
+                              onSelected: (_) => setLocal(() => tab = item.$1),
                             ),
-                ),
-              ],
+                          ),
+                        const Spacer(),
+                        if (tab == 2)
+                          TextButton.icon(
+                            onPressed: () async {
+                              final files = await FilePicker.pickFiles(
+                                type: FileType.image,
+                              );
+                              if (files.isEmpty) return;
+                              final f = files.first;
+                              final path = f.path;
+                              if (path == null || path.isEmpty) return;
+                              final bytes = await File(path).readAsBytes();
+                              if (bytes.isEmpty ||
+                                  bytes.length > 5 * 1024 * 1024) {
+                                _toast('图片太大，换张小一点的');
+                                return;
+                              }
+                              final lower = f.name.toLowerCase();
+                              final ct = lower.endsWith('.png')
+                                  ? 'image/png'
+                                  : lower.endsWith('.webp')
+                                      ? 'image/webp'
+                                      : 'image/jpeg';
+                              try {
+                                final att = await widget.backend.uploadMedia(
+                                  bytes: bytes,
+                                  filename: f.name,
+                                  kind: 'image',
+                                  contentType: ct,
+                                );
+                                final item = CustomSticker(
+                                  id:
+                                      '${DateTime.now().millisecondsSinceEpoch}',
+                                  mediaId: att.id,
+                                  name: f.name,
+                                  createdAt:
+                                      DateTime.now().millisecondsSinceEpoch,
+                                );
+                                final next = <CustomSticker>[item, ..._stickers];
+                                if (mounted) setState(() => _stickers = next);
+                                setLocal(() {});
+                                await _cache.saveStickers(next);
+                              } catch (e) {
+                                _toast(e
+                                    .toString()
+                                    .replaceFirst('Exception: ', ''));
+                              }
+                            },
+                            icon: const Icon(Icons.add, size: 18),
+                            label: const Text('添加'),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (tab == 2)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      child: QingyuSearchField(
+                        controller: searchCtrl,
+                        hintText: '搜索我的表情',
+                        onChanged: (v) => setLocal(() => query = v),
+                      ),
+                    ),
+                  Expanded(
+                    child: tab == 0
+                        ? GridView.builder(
+                            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                            gridDelegate:
+                                const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 8,
+                              mainAxisSpacing: 4,
+                              crossAxisSpacing: 4,
+                            ),
+                            itemCount: _commonEmojis.length,
+                            itemBuilder: (_, idx) {
+                              final e = _commonEmojis[idx];
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(8),
+                                onTap: () {
+                                  final text = _inputController.text;
+                                  _inputController.value = TextEditingValue(
+                                    text: '$text$e',
+                                    selection: TextSelection.collapsed(
+                                      offset: text.length + e.length,
+                                    ),
+                                  );
+                                },
+                                child: Center(
+                                  child: Text(
+                                    e,
+                                    style: const TextStyle(fontSize: 22),
+                                  ),
+                                ),
+                              );
+                            },
+                          )
+                        : tab == 1
+                            ? (recent.isEmpty
+                                ? const EmptyHint(
+                                    icon: Icons.history_rounded,
+                                    text: '还没发过表情，去「我的表情」挑一个',
+                                  )
+                                : grid(recent, deletable: false, setLocal: setLocal))
+                            : (mine.isEmpty
+                                ? const EmptyHint(
+                                    icon: Icons.emoji_emotions_outlined,
+                                    text: '还没有自定义表情，点右上角「添加」',
+                                  )
+                                : grid(mine, deletable: true, setLocal: setLocal)),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
+    searchCtrl.dispose();
+  }
+
+  Future<void> _sendSticker(CustomSticker s) async {
+    final nextRecent = <String>[
+      s.id,
+      ..._recentStickerIds.where((id) => id != s.id),
+    ];
+    if (nextRecent.length > 24) {
+      nextRecent.removeRange(24, nextRecent.length);
+    }
+    if (mounted) setState(() => _recentStickerIds = nextRecent);
+    await _cache.saveRecentStickers(nextRecent);
+    try {
+      await widget.backend.sendMessage(
+        conversationId: widget.conversation.id,
+        content: '',
+        attachments: <MessageAttachment>[
+          MessageAttachment(id: s.mediaId, kind: 'image', name: s.name),
+        ],
+      );
+      await _loadMessages(silent: true);
+    } catch (e) {
+      _toast(e.toString().replaceFirst('Exception: ', ''));
+    }
   }
 
   @override

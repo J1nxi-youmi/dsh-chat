@@ -60,6 +60,16 @@ class HostLocalCache {
     );
   }
 
+  Future<List<String>> loadRecentStickers() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getStringList(_ns('recent_stickers')) ?? const <String>[];
+  }
+
+  Future<void> saveRecentStickers(List<String> ids) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_ns('recent_stickers'), ids);
+  }
+
   Future<Map<String, String>> loadTranscripts() async {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_ns('voice_transcripts'));

@@ -267,6 +267,7 @@ class _HomeShellState extends State<HomeShell> {
                       setState(() => _pendingFriendCount = count);
                     }
                   },
+                  onGroupsChanged: () => _loadConversations(silent: true),
                 ),
                 MyView(
                   backend: widget.backend,

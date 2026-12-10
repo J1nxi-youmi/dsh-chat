@@ -118,6 +118,19 @@ Future<void> openAddFriendDialog(
   controller.dispose();
 }
 
+/// 一键发起群聊：先拉好友列表，再弹建群对话框。
+Future<String?> openCreateGroupFlow(
+  BuildContext context,
+  QingyuBackend backend,
+) async {
+  List<UserProfile> friends = const <UserProfile>[];
+  try {
+    friends = (await backend.fetchFriends()).friends;
+  } catch (_) {}
+  if (!context.mounted) return null;
+  return openCreateGroupDialog(context, backend, friends);
+}
+
 /// 新建群聊：起个名字，勾几个好友，创建后进群。
 Future<String?> openCreateGroupDialog(
   BuildContext context,
@@ -223,6 +236,8 @@ Future<String?> openCreateGroupDialog(
   return roomId;
 }
 
+void _noop() {}
+
 /// 联系人页：常驻搜索 + 新的朋友 / 群通知 + 好友 | 群聊 | 机器人 三 Tab 平铺单行列表。
 class ContactsView extends StatefulWidget {
   const ContactsView({
@@ -233,6 +248,7 @@ class ContactsView extends StatefulWidget {
     required this.onOpenRoom,
     required this.onRefreshNeeded,
     required this.onPendingCountChanged,
+    this.onGroupsChanged = _noop,
   });
 
   final QingyuBackend backend;
@@ -241,6 +257,7 @@ class ContactsView extends StatefulWidget {
   final Future<void> Function(String roomId) onOpenRoom;
   final Future<void> Function() onRefreshNeeded;
   final ValueChanged<int> onPendingCountChanged;
+  final VoidCallback onGroupsChanged;
 
   @override
   State<ContactsView> createState() => _ContactsViewState();
@@ -537,16 +554,15 @@ class _ContactsViewState extends State<ContactsView> {
       }
     } else if (_tab == 1) {
       final groups = _groups;
-      if (groups.isEmpty) {
-        return ListView(
-          children: const [
-            SizedBox(height: 120),
-            EmptyHint(icon: Icons.groups_outlined, text: '还没有群聊'),
-          ],
-        );
-      }
+      children.add(_newGroupRow(context));
       for (final g in groups) {
         children.add(_groupRow(context, g));
+      }
+      if (groups.isEmpty) {
+        children.add(const Padding(
+          padding: EdgeInsets.only(top: 60),
+          child: EmptyHint(icon: Icons.groups_outlined, text: '还没有群聊'),
+        ));
       }
     } else {
       final bots = _botRooms;
@@ -661,6 +677,52 @@ class _ContactsViewState extends State<ContactsView> {
                 const BotBadge(dense: true),
               ],
               const Spacer(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _newGroupRow(BuildContext context) {
+    return InkWell(
+      onTap: () async {
+        final roomId = await openCreateGroupFlow(context, widget.backend);
+        if (roomId != null && roomId.isNotEmpty) {
+          await widget.onRefreshNeeded();
+          await widget.onOpenRoom(roomId);
+        }
+      },
+      child: SizedBox(
+        height: 52,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: Haiwu.brand.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(Icons.group_add_outlined,
+                    size: 20, color: Haiwu.accent(context)),
+              ),
+              const SizedBox(width: 12),
+              Text(
+                '新建群聊',
+                style: TextStyle(
+                  fontSize: 15,
+                  color: Haiwu.textPrimary(context),
+                ),
+              ),
+              const Spacer(),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: Haiwu.textSecondary(context),
+              ),
             ],
           ),
         ),
@@ -799,6 +861,61 @@ class _ContactsViewState extends State<ContactsView> {
         ),
       ),
     );
+  }
+
+  Future<void> _leaveGroup(
+    BuildContext sheetCtx,
+    Conversation group,
+    List<RoomMember> members, {
+    required bool isOwner,
+  }) async {
+    final myUid = int.tryParse(widget.backend.currentSession?.uid ?? '') ?? 0;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(isOwner ? '解散群聊' : '退出群聊'),
+        content: Text(
+          isOwner
+              ? '解散后所有成员都会失去这个群，聊天记录不再可见，确定吗？'
+              : '退出后这个群会从你的列表里消失，确定吗？',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: Theme.of(ctx).colorScheme.error,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(isOwner ? '解散' : '退出'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      if (isOwner) {
+        for (final m in members) {
+          if (m.uid == myUid || m.role == 'owner') continue;
+          await widget.backend.removeGroupMember(group.id, m.uid);
+        }
+      }
+      await widget.backend.removeGroupMember(group.id, myUid);
+      if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+      await widget.onRefreshNeeded();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(isOwner ? '群聊已解散' : '已退出群聊')),
+      );
+      widget.onGroupsChanged();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+      );
+    }
   }
 
   Future<void> _openFriendProfile(UserProfile friend) async {
@@ -1034,6 +1151,24 @@ class _ContactsViewState extends State<ContactsView> {
                     },
                     icon: const Icon(Icons.forum_outlined, size: 18),
                     label: const Text('进入群聊'),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton.icon(
+                    onPressed: () => _leaveGroup(
+                      ctx,
+                      group,
+                      members,
+                      isOwner: myRole == 'owner',
+                    ),
+                    icon: Icon(
+                      Icons.logout_rounded,
+                      size: 18,
+                      color: Theme.of(ctx).colorScheme.error,
+                    ),
+                    label: Text(
+                      myRole == 'owner' ? '解散群聊' : '退出群聊',
+                      style: TextStyle(color: Theme.of(ctx).colorScheme.error),
+                    ),
                   ),
                 ],
               ),

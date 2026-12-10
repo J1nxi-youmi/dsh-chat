@@ -229,6 +229,7 @@ class ContactsView extends StatefulWidget {
     super.key,
     required this.backend,
     required this.groups,
+    required this.bots,
     required this.onOpenRoom,
     required this.onRefreshNeeded,
     required this.onPendingCountChanged,
@@ -236,6 +237,7 @@ class ContactsView extends StatefulWidget {
 
   final QingyuBackend backend;
   final List<Conversation> groups;
+  final List<Conversation> bots;
   final Future<void> Function(String roomId) onOpenRoom;
   final Future<void> Function() onRefreshNeeded;
   final ValueChanged<int> onPendingCountChanged;
@@ -292,12 +294,12 @@ class _ContactsViewState extends State<ContactsView> {
     }).toList();
   }
 
-  List<UserProfile> get _bots {
+  List<Conversation> get _botRooms {
     final q = _query.trim().toLowerCase();
-    return _overview.friends.where((f) {
-      if (f.role != 'bot') return false;
+    return widget.bots.where((c) {
       if (q.isEmpty) return true;
-      return f.displayName.toLowerCase().contains(q) || f.uid.contains(q);
+      return c.title.toLowerCase().contains(q) ||
+          (c.peerUid?.toString().contains(q) ?? false);
     }).toList();
   }
 
@@ -547,20 +549,20 @@ class _ContactsViewState extends State<ContactsView> {
         children.add(_groupRow(context, g));
       }
     } else {
-      final bots = _bots;
+      final bots = _botRooms;
       if (bots.isEmpty) {
         return ListView(
           children: const [
             SizedBox(height: 120),
             EmptyHint(
               icon: Icons.smart_toy_outlined,
-              text: '还没有机器人好友',
+              text: '还没有机器人会话',
             ),
           ],
         );
       }
       for (final b in bots) {
-        children.add(_friendRow(context, b, bot: true));
+        children.add(_botRow(context, b));
       }
     }
     return ListView(
@@ -578,7 +580,52 @@ class _ContactsViewState extends State<ContactsView> {
     );
   }
 
-  Widget _friendRow(BuildContext context, UserProfile f, {bool bot = false}) {
+  Widget _botRow(BuildContext context, Conversation bot) {
+    return InkWell(
+      onTap: () => widget.onOpenRoom(bot.id),
+      child: SizedBox(
+        height: 52,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  QingyuAvatar(
+                    imageUrl: widget.backend.resolveMediaUrl(bot.avatarUrl),
+                    size: 36,
+                  ),
+                  const Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: OnlineDot(online: true),
+                  ),
+                ],
+              ),
+              const SizedBox(width: 12),
+              Flexible(
+                child: Text(
+                  bot.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    color: Haiwu.textPrimary(context),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              const BotBadge(dense: true),
+              const Spacer(),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _friendRow(BuildContext context, UserProfile f) {
     return InkWell(
       onTap: () => _openFriendProfile(f),
       child: SizedBox(
@@ -597,7 +644,7 @@ class _ContactsViewState extends State<ContactsView> {
                   Positioned(
                     right: 0,
                     bottom: 0,
-                    child: OnlineDot(online: bot || f.role == 'bot'),
+                    child: OnlineDot(online: f.role == 'bot'),
                   ),
                 ],
               ),
@@ -609,7 +656,7 @@ class _ContactsViewState extends State<ContactsView> {
                   color: Haiwu.textPrimary(context),
                 ),
               ),
-              if (bot || f.role == 'bot') ...[
+              if (f.role == 'bot') ...[
                 const SizedBox(width: 6),
                 const BotBadge(dense: true),
               ],

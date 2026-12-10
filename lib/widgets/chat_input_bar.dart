@@ -27,8 +27,11 @@ class PendingAttachment {
   double progress;
   String? uploadedMediaId;
 
+  /// 只有真正在上传时才显示转圈遮罩。
+  bool uploadingNow = false;
+
   bool get isImage => kind == 'image';
-  bool get uploading => uploadedMediaId == null && progress < 1;
+  bool get uploading => uploadingNow;
 }
 
 /// 底部独立悬浮输入胶囊：`+` 常驻、中间多行输入、`😊` 表情、最右 `🎤 ↔ ➤` 动态切换。

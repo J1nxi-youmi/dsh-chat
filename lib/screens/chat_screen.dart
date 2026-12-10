@@ -268,6 +268,7 @@ class _ChatPaneState extends State<ChatPane> {
       for (final item in queue) {
         var mediaId = item.uploadedMediaId;
         if (mediaId == null) {
+          if (mounted) setState(() => item.uploadingNow = true);
           final att = await widget.backend.uploadMedia(
             bytes: item.bytes,
             filename: item.name,
@@ -282,7 +283,12 @@ class _ChatPaneState extends State<ChatPane> {
           kind: item.kind,
           name: item.name,
         ));
-        if (mounted) setState(() => item.progress = 1);
+        if (mounted) {
+          setState(() {
+            item.progress = 1;
+            item.uploadingNow = false;
+          });
+        }
       }
       final reply = _replyTarget;
       final payload = reply == null
@@ -308,6 +314,9 @@ class _ChatPaneState extends State<ChatPane> {
         });
       }
     } catch (e) {
+      for (final item in queue) {
+        item.uploadingNow = false;
+      }
       if (!mounted) return;
       _toast(e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -1455,10 +1464,11 @@ class _ChatPaneState extends State<ChatPane> {
                           ? Haiwu.mineBubble(context)
                           : Haiwu.otherBubble(context),
                       borderRadius: BorderRadius.only(
-                        topLeft: const Radius.circular(16),
-                        topRight: const Radius.circular(16),
-                        bottomLeft: Radius.circular(mine ? 16 : 5),
-                        bottomRight: Radius.circular(mine ? 5 : 16),
+                        // 小圆角贴着头像那一侧，头像在行的顶部。
+                        topLeft: Radius.circular(mine ? 16 : 5),
+                        topRight: Radius.circular(mine ? 5 : 16),
+                        bottomLeft: const Radius.circular(16),
+                        bottomRight: const Radius.circular(16),
                       ),
                       border: highlighted
                           ? Border.all(color: Haiwu.accent(context), width: 1.6)

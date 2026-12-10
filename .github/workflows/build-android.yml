@@ -1,6 +1,8 @@
 name: build-android
 
 on:
+  push:
+    branches: [feat/android-haiwu]
   workflow_call:
     inputs:
       run_number:

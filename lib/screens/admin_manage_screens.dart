@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../backend/qingyu_backend.dart';
 import '../models/models.dart';
 import '../services/update_service.dart';
+import '../theme/qingyu_theme.dart';
 import '../widgets/user_avatar.dart';
 
 /// 已登录设备管理页
@@ -554,7 +555,7 @@ class _BotsManageScreenState extends State<BotsManageScreen> {
   }
 }
 
-/// 版本检测与更新页
+/// 版本检测与 App 内下载更新页（海雾青屿视觉 + 流式进度条 + 拉起系统安装器）。
 class AppUpdateScreen extends StatefulWidget {
   const AppUpdateScreen({super.key, required this.currentVersion});
 
@@ -569,10 +570,22 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
   bool _checking = true;
   String? _error;
 
+  bool _downloading = false;
+  double _progress = 0;
+  int _receivedBytes = 0;
+  int _totalBytes = 0;
+  UpdateCancelToken? _cancelToken;
+
   @override
   void initState() {
     super.initState();
     _check();
+  }
+
+  @override
+  void dispose() {
+    _cancelToken?.cancel();
+    super.dispose();
   }
 
   Future<void> _check() async {
@@ -596,106 +609,439 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
     }
   }
 
+  Future<void> _startDownload(AppUpdateInfo info) async {
+    if (_downloading) return;
+    final token = UpdateCancelToken();
+    setState(() {
+      _downloading = true;
+      _progress = 0;
+      _receivedBytes = 0;
+      _totalBytes = info.apkSize ?? 0;
+      _cancelToken = token;
+    });
+    try {
+      final message = await AppUpdateService.downloadAndInstall(
+        info,
+        cancelToken: token,
+        onProgress: (ratio, received, total) {
+          if (!mounted) return;
+          setState(() {
+            _progress = ratio;
+            _receivedBytes = received;
+            _totalBytes = total;
+          });
+        },
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _downloading = false;
+          _cancelToken = null;
+        });
+      }
+    }
+  }
+
+  String _formatMb(int bytes) {
+    if (bytes <= 0) return '0 MB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  String _formatDate(DateTime? dt) {
+    if (dt == null) return '';
+    return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+  }
+
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final surface = Haiwu.surface(context);
+    final divider = Haiwu.divider(context);
+    final accent = Haiwu.accent(context);
+    final primaryText = Haiwu.textPrimary(context);
+    final secondaryText = Haiwu.textSecondary(context);
+    final info = _info;
+
     return Scaffold(
+      backgroundColor: Haiwu.canvas(context),
       appBar: AppBar(
-        title: const Text('关于与更新'),
+        backgroundColor: surface,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        leading: IconButton(
+          onPressed: () => Navigator.of(context).maybePop(),
+          icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19),
+        ),
+        title: Text(
+          '关于与更新',
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
+            color: primaryText,
+          ),
+        ),
         actions: [
           IconButton(
             tooltip: '重新检查',
-            onPressed: _checking ? null : _check,
+            onPressed: (_checking || _downloading) ? null : _check,
             icon: const Icon(Icons.refresh_rounded),
           ),
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
         children: [
-          Card(
-            elevation: 0,
-            color: colors.surfaceContainerLow,
-            child: ListTile(
-              leading: const Icon(Icons.info_outline_rounded),
-              title: const Text('青屿（Qingyu IM）Android 端'),
-              subtitle: Text(
-                '当前版本：v${widget.currentVersion}${_info != null ? ' · 最新版本：v${_info!.latestVersion}' : ''}',
-              ),
+          // 1. 品牌与状态主卡片
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: surface,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: divider, width: 0.6),
+            ),
+            child: Row(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Image.asset(
+                    'assets/app_icon.png',
+                    width: 54,
+                    height: 54,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Container(
+                      width: 54,
+                      height: 54,
+                      color: Haiwu.brand.withValues(alpha: 0.14),
+                      child: Icon(Icons.chat_bubble_rounded, color: accent),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '青屿 IM',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: primaryText,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '海雾青屿 · Android 客户端',
+                        style: TextStyle(fontSize: 12.5, color: secondaryText),
+                      ),
+                    ],
+                  ),
+                ),
+                if (!_checking && info != null)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: info.hasUpdate
+                          ? accent.withValues(alpha: 0.14)
+                          : Haiwu.surfaceAlt(context),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      info.hasUpdate ? '有新版本' : '已是最新',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: info.hasUpdate ? accent : secondaryText,
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
+
           const SizedBox(height: 12),
-          if (_checking)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else if (_error != null)
-            Card(
-              elevation: 0,
-              color: colors.errorContainer,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Text(
-                  _error!,
-                  style: TextStyle(color: colors.onErrorContainer),
+
+          // 2. 双栏版本对比卡（对齐 legacy version_screen）
+          Row(
+            children: [
+              Expanded(
+                child: _versionCard(
+                  context,
+                  label: '当前版本',
+                  value: 'v${widget.currentVersion}',
+                  highlight: false,
                 ),
               ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _versionCard(
+                  context,
+                  label: '最新版本',
+                  value: _checking
+                      ? '检查中…'
+                      : (info != null ? 'v${info.latestVersion}' : '--'),
+                  highlight: info?.hasUpdate == true,
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 12),
+
+          if (_checking)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 36),
+              decoration: BoxDecoration(
+                color: surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: divider, width: 0.6),
+              ),
+              child: const Center(child: CircularProgressIndicator()),
             )
-          else if (_info != null) ...[
-            Card(
-              elevation: 0,
-              color: _info!.hasUpdate
-                  ? colors.primaryContainer
-                  : colors.surfaceContainerHighest,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Text(
-                  _info!.hasUpdate
-                      ? '发现新版本 v${_info!.latestVersion}，点击下方下载新版 APK 安装更新'
-                      : '当前已是最新版本（v${_info!.latestVersion}）',
-                  style: TextStyle(
+          else if (_error != null)
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: divider, width: 0.6),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.error_outline_rounded,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '检查更新失败',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: primaryText,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _error!,
+                    style: TextStyle(fontSize: 13, color: secondaryText),
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton.tonalIcon(
+                    onPressed: _check,
+                    icon: const Icon(Icons.refresh_rounded, size: 17),
+                    label: const Text('重试检查'),
+                  ),
+                ],
+              ),
+            )
+          else if (info != null) ...[
+            // 3. 更新说明卡片
+            Container(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              decoration: BoxDecoration(
+                color: surface,
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: divider, width: 0.6),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        '更新说明',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: primaryText,
+                        ),
+                      ),
+                      const Spacer(),
+                      if (info.publishedAt != null)
+                        Text(
+                          _formatDate(info.publishedAt),
+                          style: TextStyle(fontSize: 12, color: secondaryText),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  SelectableText(
+                    info.notes,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      height: 1.65,
+                      color: primaryText,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 16),
+
+            // 4. App 内流式下载进度条 或 下载安装主按钮
+            if (_downloading)
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: surface,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: accent.withValues(alpha: 0.4)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          '正在下载 v${info.latestVersion}',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: primaryText,
+                          ),
+                        ),
+                        const Spacer(),
+                        Text(
+                          _totalBytes > 0
+                              ? '${(_progress * 100).toStringAsFixed(0)}%'
+                              : '连接中…',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: accent,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(
+                        value: _totalBytes > 0 ? _progress : null,
+                        minHeight: 6,
+                        backgroundColor: Haiwu.surfaceAlt(context),
+                        valueColor: AlwaysStoppedAnimation<Color>(accent),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Text(
+                          _totalBytes > 0
+                              ? '${_formatMb(_receivedBytes)} / ${_formatMb(_totalBytes)}'
+                              : '正在拉取安装包…',
+                          style: TextStyle(fontSize: 12, color: secondaryText),
+                        ),
+                        const Spacer(),
+                        TextButton(
+                          onPressed: () => _cancelToken?.cancel(),
+                          child: const Text('取消下载'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              )
+            else if (info.apkDownloadUrl != null)
+              FilledButton.icon(
+                onPressed: () => _startDownload(info),
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                icon: const Icon(Icons.download_rounded, size: 19),
+                label: Text(
+                  info.hasUpdate
+                      ? '下载并安装 v${info.latestVersion}'
+                      : '重新下载安装包（v${info.latestVersion}）',
+                  style: const TextStyle(
+                    fontSize: 15,
                     fontWeight: FontWeight.w600,
-                    color: _info!.hasUpdate
-                        ? colors.onPrimaryContainer
-                        : colors.onSurface,
                   ),
                 ),
               ),
-            ),
-            const SizedBox(height: 12),
-            Card(
-              elevation: 0,
-              color: colors.surfaceContainerLow,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: SelectableText(_info!.notes),
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (_info!.apkDownloadUrl != null)
-              FilledButton.icon(
-                onPressed: () {
-                  final uri = Uri.tryParse(_info!.apkDownloadUrl!);
-                  if (uri != null) {
-                    launchUrl(uri, mode: LaunchMode.externalApplication);
-                  }
-                },
-                icon: const Icon(Icons.download_rounded),
-                label: Text('下载安装包（${_info!.apkName ?? 'dsh-chat.apk'}）'),
-              ),
-            const SizedBox(height: 8),
+
+            const SizedBox(height: 10),
+
             OutlinedButton.icon(
               onPressed: () {
-                final uri = Uri.tryParse(_info!.releaseUrl);
+                final uri = Uri.tryParse(info.releaseUrl);
                 if (uri != null) {
                   launchUrl(uri, mode: LaunchMode.externalApplication);
                 }
               },
-              icon: const Icon(Icons.open_in_new_rounded),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size.fromHeight(44),
+                side: BorderSide(color: divider),
+                foregroundColor: secondaryText,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              icon: const Icon(Icons.open_in_new_rounded, size: 16),
               label: const Text('打开 Release 页面'),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _versionCard(
+    BuildContext context, {
+    required String label,
+    required String value,
+    required bool highlight,
+  }) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 15),
+      decoration: BoxDecoration(
+        color: Haiwu.surface(context),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: highlight
+              ? Haiwu.accent(context).withValues(alpha: 0.45)
+              : Haiwu.divider(context),
+          width: highlight ? 1.0 : 0.6,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: TextStyle(fontSize: 11.5, color: Haiwu.textSecondary(context)),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w700,
+              color: highlight
+                  ? Haiwu.accent(context)
+                  : Haiwu.textPrimary(context),
+            ),
+          ),
         ],
       ),
     );

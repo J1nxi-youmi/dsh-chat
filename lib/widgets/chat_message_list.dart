@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 /// 聊天列表的滚动控制权，交给页面持有：发消息 / 点回底 / 搜索跳转都走它。
@@ -20,9 +21,14 @@ class ChatScrollController {
   /// 当前是否停在底部（index == 0 的锚点可见）。
   bool get isAtBottom => _state?._atBottom ?? true;
 
-  /// 回底：立即跳一次，下一帧补跳，350ms 再兜底一次。
+  /// 回底：仅执行一次，若用户主动拖动立即打断。
   void scrollToBottom({bool settle = false}) {
     _state?._scrollToBottom(settle: settle);
+  }
+
+  /// 立即取消任何待执行的自动回底。
+  void cancelAutoScroll() {
+    _state?._cancelAutoScroll();
   }
 
   /// 按列表索引定位（0 = 底部锚点）。
@@ -71,6 +77,7 @@ class _ChatMessageListState extends State<ChatMessageList> {
       ItemPositionsListener.create();
   bool _atBottom = true;
   bool _loadMoreArmed = true;
+  bool _userInterrupted = false;
   Timer? _settleTimer;
 
   @override
@@ -128,17 +135,30 @@ class _ChatMessageListState extends State<ChatMessageList> {
 
   bool get _isListAttached => _scrollController.isAttached;
 
+  void _cancelAutoScroll() {
+    _userInterrupted = true;
+    _settleTimer?.cancel();
+    _settleTimer = null;
+  }
+
   void _scrollToBottom({bool settle = false}) {
+    _settleTimer?.cancel();
+    _settleTimer = null;
+    _userInterrupted = false;
     if (!_scrollController.isAttached) return;
     _scrollController.jumpTo(index: 0);
-    if (!settle) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scrollController.isAttached) return;
+      if (!mounted || !_scrollController.isAttached || _userInterrupted) return;
       _scrollController.jumpTo(index: 0);
     });
-    _settleTimer?.cancel();
-    _settleTimer = Timer(const Duration(milliseconds: 350), () {
-      if (!mounted || !_scrollController.isAttached) return;
+    if (!settle) return;
+    _settleTimer = Timer(const Duration(milliseconds: 220), () {
+      if (!mounted ||
+          !_scrollController.isAttached ||
+          _userInterrupted ||
+          !_atBottom) {
+        return;
+      }
       _scrollController.jumpTo(index: 0);
     });
   }
@@ -153,28 +173,36 @@ class _ChatMessageListState extends State<ChatMessageList> {
     if (widget.itemCount == 0) {
       return widget.emptyBuilder?.call(context) ?? const SizedBox.shrink();
     }
-    return ScrollablePositionedList.builder(
-      reverse: true,
-      itemScrollController: _scrollController,
-      itemPositionsListener: _positionsListener,
-      initialScrollIndex: 0,
-      initialAlignment: 0,
-      padding: widget.padding,
-      physics: const AlwaysScrollableScrollPhysics(
-        parent: ClampingScrollPhysics(),
-      ),
-      itemCount: widget.itemCount + 1,
-      itemBuilder: (context, index) {
-        if (index == 0) {
-          // 1px 底部锚点：只用来判定「是否在底部」，不可见也不占位。
-          return const SizedBox(height: 1);
+    return NotificationListener<UserScrollNotification>(
+      onNotification: (notification) {
+        if (notification.direction != ScrollDirection.idle) {
+          _cancelAutoScroll();
         }
-        final businessIndex = widget.itemCount - index;
-        if (businessIndex < 0 || businessIndex >= widget.itemCount) {
-          return const SizedBox.shrink();
-        }
-        return widget.itemBuilder(context, businessIndex);
+        return false;
       },
+      child: ScrollablePositionedList.builder(
+        reverse: true,
+        itemScrollController: _scrollController,
+        itemPositionsListener: _positionsListener,
+        initialScrollIndex: 0,
+        initialAlignment: 0,
+        padding: widget.padding,
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: ClampingScrollPhysics(),
+        ),
+        itemCount: widget.itemCount + 1,
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            // 1px 底部锚点：只用来判定「是否在底部」，不可见也不占位。
+            return const SizedBox(height: 1);
+          }
+          final businessIndex = widget.itemCount - index;
+          if (businessIndex < 0 || businessIndex >= widget.itemCount) {
+            return const SizedBox.shrink();
+          }
+          return widget.itemBuilder(context, businessIndex);
+        },
+      ),
     );
   }
 }

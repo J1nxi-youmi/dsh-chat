@@ -46,7 +46,7 @@ Future<void> openAddFriendDialog(
                   color: Theme.of(ctx).colorScheme.error,
                 ),
               ),
-            if (found != null && busy)
+            if (found != null)
               Row(
                 children: [
                   QingyuAvatar(
@@ -54,7 +54,12 @@ Future<void> openAddFriendDialog(
                     size: 36,
                   ),
                   const SizedBox(width: 10),
-                  Text('${found!.displayName}（${found!.uid}）'),
+                  Expanded(
+                    child: Text(
+                      '${found!.displayName}（${found!.uid}）',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                 ],
               ),
           ],
@@ -67,19 +72,28 @@ Future<void> openAddFriendDialog(
           if (found != null)
             FilledButton(
               onPressed: () async {
+                final isBot = found!.role == 'bot' ||
+                    (int.tryParse(found!.uid) ?? 0) >= 90001;
                 try {
                   await backend.sendFriendRequest(int.parse(found!.uid));
                   if (ctx.mounted) Navigator.of(ctx).pop();
                   if (context.mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('好友申请已发送')),
+                      SnackBar(
+                        content: Text(isBot ? '已添加机器人为好友' : '好友申请已发送'),
+                      ),
                     );
                   }
                 } catch (e) {
                   setLocal(() => error = e.toString().replaceFirst('Exception: ', ''));
                 }
               },
-              child: const Text('发送申请'),
+              child: Text(
+                (found!.role == 'bot' ||
+                        (int.tryParse(found!.uid) ?? 0) >= 90001)
+                    ? '添加机器人'
+                    : '发送申请',
+              ),
             )
           else
             FilledButton(
@@ -236,13 +250,12 @@ Future<String?> openCreateGroupDialog(
   return roomId;
 }
 
-/// 联系人页：常驻搜索 + 新的朋友 / 群通知 + 好友 | 群聊 | 机器人 三 Tab 平铺单行列表。
+/// 联系人页：常驻搜索 + 快捷入口 + 好友 | 群聊 | 机器人 三 Tab 平铺单行列表。
 class ContactsView extends StatefulWidget {
   const ContactsView({
     super.key,
     required this.backend,
     required this.groups,
-    required this.bots,
     required this.onOpenRoom,
     required this.onRefreshNeeded,
     required this.onPendingCountChanged,
@@ -250,7 +263,6 @@ class ContactsView extends StatefulWidget {
 
   final QingyuBackend backend;
   final List<Conversation> groups;
-  final List<Conversation> bots;
   final Future<void> Function(String roomId) onOpenRoom;
   final Future<void> Function() onRefreshNeeded;
   final ValueChanged<int> onPendingCountChanged;
@@ -298,21 +310,24 @@ class _ContactsViewState extends State<ContactsView> {
     }
   }
 
+  bool _isBotUser(UserProfile u) =>
+      u.role == 'bot' || (int.tryParse(u.uid) ?? 0) >= 90001;
+
   List<UserProfile> get _friends {
     final q = _query.trim().toLowerCase();
     return _overview.friends.where((f) {
-      if (f.role == 'bot') return false;
+      if (_isBotUser(f)) return false;
       if (q.isEmpty) return true;
       return f.displayName.toLowerCase().contains(q) || f.uid.contains(q);
     }).toList();
   }
 
-  List<Conversation> get _botRooms {
+  List<UserProfile> get _botFriends {
     final q = _query.trim().toLowerCase();
-    return widget.bots.where((c) {
+    return _overview.friends.where((f) {
+      if (!_isBotUser(f)) return false;
       if (q.isEmpty) return true;
-      return c.title.toLowerCase().contains(q) ||
-          (c.peerUid?.toString().contains(q) ?? false);
+      return f.displayName.toLowerCase().contains(q) || f.uid.contains(q);
     }).toList();
   }
 
@@ -387,6 +402,7 @@ class _ContactsViewState extends State<ContactsView> {
                 onPressed: () async {
                   await openAddFriendDialog(context, widget.backend);
                   await _loadFriends();
+                  await widget.onRefreshNeeded();
                 },
                 icon: Icon(
                   Icons.person_add_alt_1_rounded,
@@ -419,6 +435,7 @@ class _ContactsViewState extends State<ContactsView> {
             onTap: () async {
               await openAddFriendDialog(context, widget.backend);
               await _loadFriends();
+              await widget.onRefreshNeeded();
             },
           ),
           Container(height: 0.5, color: Haiwu.divider(context)),
@@ -442,18 +459,6 @@ class _ContactsViewState extends State<ContactsView> {
             title: '新的朋友',
             badge: pending,
             onTap: _openFriendRequests,
-          ),
-          Container(height: 0.5, color: Haiwu.divider(context)),
-          _quickRow(
-            context,
-            icon: Icons.groups_2_outlined,
-            title: '群通知',
-            badge: 0,
-            onTap: () {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('暂无新的群通知')),
-              );
-            },
           ),
         ],
       ),
@@ -586,20 +591,20 @@ class _ContactsViewState extends State<ContactsView> {
         ));
       }
     } else {
-      final bots = _botRooms;
+      final bots = _botFriends;
       if (bots.isEmpty) {
         return ListView(
           children: const [
             SizedBox(height: 120),
             EmptyHint(
               icon: Icons.smart_toy_outlined,
-              text: '还没有机器人会话',
+              text: '还没有添加机器人，可通过「搜索 UID 加好友」手动添加',
             ),
           ],
         );
       }
       for (final b in bots) {
-        children.add(_botRow(context, b));
+        children.add(_friendRow(context, b));
       }
     }
     return ListView(
@@ -614,51 +619,6 @@ class _ContactsViewState extends State<ContactsView> {
           child: Column(children: children),
         ),
       ],
-    );
-  }
-
-  Widget _botRow(BuildContext context, Conversation bot) {
-    return InkWell(
-      onTap: () => widget.onOpenRoom(bot.id),
-      child: SizedBox(
-        height: 52,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: [
-              Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  QingyuAvatar(
-                    imageUrl: widget.backend.resolveMediaUrl(bot.avatarUrl),
-                    size: 36,
-                  ),
-                  const Positioned(
-                    right: 0,
-                    bottom: 0,
-                    child: OnlineDot(online: true),
-                  ),
-                ],
-              ),
-              const SizedBox(width: 12),
-              Flexible(
-                child: Text(
-                  bot.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 15,
-                    color: Haiwu.textPrimary(context),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              const BotBadge(dense: true),
-              const Spacer(),
-            ],
-          ),
-        ),
-      ),
     );
   }
 

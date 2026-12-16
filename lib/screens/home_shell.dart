@@ -174,6 +174,7 @@ class _HomeShellState extends State<HomeShell> {
               onTap: () async {
                 Navigator.of(ctx).pop();
                 await openAddFriendDialog(context, widget.backend);
+                await _loadConversations(silent: true);
               },
             ),
             ListTile(
@@ -254,11 +255,6 @@ class _HomeShellState extends State<HomeShell> {
                   backend: widget.backend,
                   groups: _conversations
                       .where((c) => c.type == ConversationType.group)
-                      .toList(),
-                  bots: _conversations
-                      .where((c) =>
-                          c.type == ConversationType.dm &&
-                          (c.peerUid ?? 0) >= 90001)
                       .toList(),
                   onOpenRoom: (roomId) => _openRoomById(roomId),
                   onRefreshNeeded: () => _loadConversations(silent: true),

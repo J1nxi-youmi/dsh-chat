@@ -29,6 +29,75 @@ const List<String> _commonEmojis = <String>[
 
 enum _BubbleAction { copy, reply, recall, localDelete, copyMedia, save, transcribe }
 
+enum _OutboxStatus { sending, failed }
+
+class _OutboxMessage {
+  _OutboxMessage({
+    required this.localId,
+    required this.text,
+    required this.createdAt,
+    this.pendingAttachments = const <PendingAttachment>[],
+    this.uploadedAttachments = const <MessageAttachment>[],
+    this.voicePath,
+    this.voiceSeconds,
+    this.status = _OutboxStatus.sending,
+  });
+
+  final String localId;
+  final String text;
+  final DateTime createdAt;
+  final List<PendingAttachment> pendingAttachments;
+  List<MessageAttachment> uploadedAttachments;
+  final String? voicePath;
+  final double? voiceSeconds;
+  _OutboxStatus status;
+
+  ChatMessage toDisplayMessage({
+    required String conversationId,
+    required String senderId,
+    required String senderName,
+    String? senderAvatarUrl,
+  }) {
+    final List<MessageAttachment> atts;
+    if (uploadedAttachments.isNotEmpty) {
+      atts = uploadedAttachments;
+    } else if (pendingAttachments.isNotEmpty) {
+      atts = pendingAttachments
+          .map(
+            (p) => MessageAttachment(
+              id: p.uploadedMediaId ?? 'local_${p.id}',
+              kind: p.kind,
+              name: p.name,
+              size: p.bytes.length,
+            ),
+          )
+          .toList();
+    } else if (voicePath != null) {
+      atts = <MessageAttachment>[
+        MessageAttachment(
+          id: 'local_voice_$localId',
+          kind: 'voice',
+          duration: voiceSeconds ?? 1,
+        ),
+      ];
+    } else {
+      atts = const <MessageAttachment>[];
+    }
+    return ChatMessage(
+      id: localId,
+      conversationId: conversationId,
+      seq: 0,
+      senderId: senderId,
+      senderName: senderName,
+      senderAvatarUrl: senderAvatarUrl,
+      content: text,
+      createdAt: createdAt,
+      isMine: true,
+      attachments: atts,
+    );
+  }
+}
+
 class ChatScreen extends StatelessWidget {
   const ChatScreen({
     super.key,
@@ -77,6 +146,7 @@ class _ChatPaneState extends State<ChatPane> {
   Timer? _highlightTimer;
 
   List<ChatMessage> _messages = const <ChatMessage>[];
+  final List<_OutboxMessage> _outbox = <_OutboxMessage>[];
   Set<String> _hiddenMsgIds = <String>{};
   List<CustomSticker> _stickers = const <CustomSticker>[];
   List<String> _recentStickerIds = const <String>[];
@@ -87,14 +157,19 @@ class _ChatPaneState extends State<ChatPane> {
   bool _loading = true;
   bool _loadingOlder = false;
   bool _hasMore = false;
-  bool _sending = false;
   bool _atBottom = true;
   int _unseen = 0;
+  String? _loadError;
   ChatMessage? _replyTarget;
   int? _highlightedSeq;
   int _oldestSeq = 0;
 
   HostLocalCache get _cache => HostLocalCache(widget.backend.serverInfo.host);
+
+  String get _currentUid =>
+      widget.backend.currentSession?.uid ??
+      widget.backend.currentProfile?.uid ??
+      '';
 
   bool get _isGroup =>
       widget.conversation.type == ConversationType.group;
@@ -107,11 +182,45 @@ class _ChatPaneState extends State<ChatPane> {
   @override
   void initState() {
     super.initState();
+    _hydrateRoomSync();
     _initLocalCache();
-    _loadMessages(initial: true);
+    _loadMessages(silent: _messages.isNotEmpty, initial: true);
     _subscription = widget.backend.updates.listen((_) {
       _loadMessages(silent: true);
     });
+  }
+
+  void _hydrateRoomSync() {
+    final mem = _cache.getMemoryMessages(_currentUid, widget.conversation.id);
+    if (mem != null && mem.isNotEmpty) {
+      _messages = mem;
+      _loading = false;
+      _loadError = null;
+      _oldestSeq = mem.first.seq;
+      _hasMore = mem.first.seq > 1;
+    } else {
+      _messages = const <ChatMessage>[];
+      _loading = true;
+      _loadError = null;
+      _oldestSeq = 0;
+      _hasMore = false;
+    }
+  }
+
+  Future<void> _initRoomDiskCache() async {
+    if (_messages.isNotEmpty) return;
+    final roomId = widget.conversation.id;
+    final disk = await _cache.loadCachedMessages(_currentUid, roomId);
+    if (!mounted || widget.conversation.id != roomId) return;
+    if (disk.isNotEmpty && _messages.isEmpty) {
+      setState(() {
+        _messages = disk;
+        _loading = false;
+        _loadError = null;
+        _oldestSeq = disk.first.seq;
+        _hasMore = disk.first.seq > 1;
+      });
+    }
   }
 
   Future<void> _initLocalCache() async {
@@ -126,6 +235,7 @@ class _ChatPaneState extends State<ChatPane> {
       _recentStickerIds = recent;
       _transcripts.addAll(transcripts);
     });
+    await _initRoomDiskCache();
   }
 
   @override
@@ -134,10 +244,12 @@ class _ChatPaneState extends State<ChatPane> {
     if (oldWidget.conversation.id != widget.conversation.id) {
       _replyTarget = null;
       _highlightedSeq = null;
-      _messages = const <ChatMessage>[];
+      _outbox.clear();
       _unseen = 0;
       _atBottom = true;
-      _loadMessages(initial: true);
+      _hydrateRoomSync();
+      unawaited(_initRoomDiskCache());
+      _loadMessages(silent: _messages.isNotEmpty, initial: true);
     }
   }
 
@@ -149,49 +261,74 @@ class _ChatPaneState extends State<ChatPane> {
     super.dispose();
   }
 
-  /// 拉最新一页：从 lastSeq 往前取 100 条，保证首屏是最新的而不是最早的。
+  /// 本地优先增量同步：有缓存时不转圈；无缓存首进时带超时兜底，失败可重试；绝不二次回弹。
   Future<void> _loadMessages({bool silent = false, bool initial = false}) async {
-    if (!silent) setState(() => _loading = true);
+    final roomId = widget.conversation.id;
+    final hadCacheBefore = _messages.isNotEmpty;
+    if (!silent && !hadCacheBefore) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
     try {
       final lastSeq = widget.conversation.lastSeq;
       final since = lastSeq > 100 ? lastSeq - 100 : 0;
-      final list = await widget.backend.fetchMessages(
-        widget.conversation.id,
-        sinceSeq: since,
-        limit: 100,
-      );
-      if (!mounted) return;
-      final previousLast =
-          _messages.isEmpty ? 0 : _messages.last.seq;
-      final hadUnread = _messages.isNotEmpty;
+      final list = await widget.backend
+          .fetchMessages(roomId, sinceSeq: since, limit: 100)
+          .timeout(const Duration(seconds: 12));
+      if (!mounted || widget.conversation.id != roomId) return;
+
+      final previousLast = _messages.isEmpty ? 0 : _messages.last.seq;
+      final mergedMap = <String, ChatMessage>{
+        for (final m in _messages)
+          if (list.isEmpty || m.seq < list.first.seq) m.id: m,
+        for (final m in list) m.id: m,
+      };
+      final merged = mergedMap.values.toList()
+        ..sort((a, b) => a.seq.compareTo(b.seq));
+
       setState(() {
-        _messages = list;
+        _messages = merged;
         _loading = false;
-        _oldestSeq = list.isEmpty ? 0 : list.first.seq;
-        _hasMore = list.isNotEmpty && list.first.seq > 1;
+        _loadError = null;
+        _oldestSeq = merged.isEmpty ? 0 : merged.first.seq;
+        _hasMore = merged.isNotEmpty && merged.first.seq > 1;
       });
-      final newLast = list.isEmpty ? 0 : list.last.seq;
-      if (list.isNotEmpty) {
+
+      unawaited(_cache.saveCachedMessages(_currentUid, roomId, merged));
+
+      final newLast = merged.isEmpty ? 0 : merged.last.seq;
+      if (merged.isNotEmpty) {
         unawaited(
           widget.backend.markRoomRead(
-            conversationId: widget.conversation.id,
-            readSeq: list.last.seq,
+            conversationId: roomId,
+            readSeq: merged.last.seq,
           ),
         );
       }
-      if (initial || (hadUnread && _atBottom)) {
-        _scrollController.scrollToBottom(settle: true);
+
+      if (initial && !hadCacheBefore && merged.isNotEmpty) {
+        _scrollController.scrollToBottom();
         if (mounted) setState(() => _unseen = 0);
       } else if (newLast > previousLast && !_atBottom) {
-        final fresh = list
+        final fresh = merged
             .where((m) => m.seq > previousLast && !m.isMine)
             .length;
-        if (fresh > 0) setState(() => _unseen += fresh);
+        if (fresh > 0 && mounted) setState(() => _unseen += fresh);
       }
     } catch (e) {
-      if (!mounted) return;
-      setState(() => _loading = false);
-      _toast('加载消息失败：$e');
+      if (!mounted || widget.conversation.id != roomId) return;
+      final msg = e.toString().replaceFirst('Exception: ', '');
+      if (_messages.isEmpty) {
+        setState(() => _loadError = msg);
+      } else if (!silent) {
+        _toast('加载消息失败：$msg');
+      }
+    } finally {
+      if (mounted && _loading) {
+        setState(() => _loading = false);
+      }
     }
   }
 
@@ -252,7 +389,6 @@ class _ChatPaneState extends State<ChatPane> {
   }
 
   Future<void> _sendText() async {
-    if (_sending) return;
     final text = _inputController.text.trim();
     if (text.isEmpty && _pending.isEmpty) return;
     await _sendMessage(text: text, attachments: null);
@@ -263,110 +399,131 @@ class _ChatPaneState extends State<ChatPane> {
     List<PendingAttachment>? attachments,
   }) async {
     final queue = attachments ?? List<PendingAttachment>.of(_pending);
-    setState(() => _sending = true);
+    final reply = _replyTarget;
+    final payload = reply == null
+        ? text
+        : '> ${reply.senderName}：${reply.content.replaceAll('\n', ' ')}\n\n$text';
+
+    final outboxItem = _OutboxMessage(
+      localId: 'local_${DateTime.now().microsecondsSinceEpoch}',
+      text: payload,
+      createdAt: DateTime.now(),
+      pendingAttachments: queue,
+    );
+
+    // 同一帧乐观上屏 + 单次回底，绝不等服务端回包。
+    _inputController.clear();
+    setState(() {
+      _replyTarget = null;
+      _pending.clear();
+      _outbox.add(outboxItem);
+      _unseen = 0;
+      _atBottom = true;
+    });
+    _scrollController.scrollToBottom();
+
+    await _deliverOutboxItem(outboxItem);
+  }
+
+  Future<void> _deliverOutboxItem(_OutboxMessage item) async {
+    final roomId = widget.conversation.id;
     try {
-      final uploaded = <MessageAttachment>[];
-      for (final item in queue) {
-        var mediaId = item.uploadedMediaId;
-        if (mediaId == null) {
-          if (mounted) setState(() => item.uploadingNow = true);
-          final att = await widget.backend.uploadMedia(
-            bytes: item.bytes,
-            filename: item.name,
-            kind: item.kind,
-            contentType: item.contentType,
-          );
-          mediaId = att.id;
-          item.uploadedMediaId = mediaId;
+      List<MessageAttachment> uploaded =
+          List<MessageAttachment>.of(item.uploadedAttachments);
+
+      if (item.voicePath != null && uploaded.isEmpty) {
+        final bytes = await File(item.voicePath!).readAsBytes();
+        if (bytes.isEmpty) {
+          throw Exception('录音为空，没发出去');
         }
-        uploaded.add(MessageAttachment(
-          id: mediaId,
-          kind: item.kind,
-          name: item.name,
-          size: item.bytes.length,
-        ));
-        if (mounted) {
-          setState(() {
-            item.progress = 1;
-            item.uploadingNow = false;
-          });
+        final att = await widget.backend.uploadMedia(
+          bytes: bytes,
+          filename: 'voice_${DateTime.now().millisecondsSinceEpoch}.m4a',
+          kind: 'voice',
+          contentType: 'audio/mp4',
+          duration: item.voiceSeconds ?? 1,
+        );
+        uploaded = <MessageAttachment>[att];
+        item.uploadedAttachments = uploaded;
+      } else if (item.pendingAttachments.isNotEmpty) {
+        final list = <MessageAttachment>[];
+        for (final p in item.pendingAttachments) {
+          var mediaId = p.uploadedMediaId;
+          if (mediaId == null) {
+            final att = await widget.backend.uploadMedia(
+              bytes: p.bytes,
+              filename: p.name,
+              kind: p.kind,
+              contentType: p.contentType,
+            );
+            mediaId = att.id;
+            p.uploadedMediaId = mediaId;
+          }
+          list.add(MessageAttachment(
+            id: mediaId,
+            kind: p.kind,
+            name: p.name,
+            size: p.bytes.length,
+          ));
         }
+        uploaded = list;
+        item.uploadedAttachments = uploaded;
       }
-      final reply = _replyTarget;
-      final payload = reply == null
-          ? text
-          : '> ${reply.senderName}：${reply.content.replaceAll('\n', ' ')}\n\n$text';
-      await widget.backend.sendMessage(
-        conversationId: widget.conversation.id,
-        content: payload,
+
+      final sent = await widget.backend.sendMessage(
+        conversationId: roomId,
+        content: item.text,
         attachments: uploaded,
       );
-      if (!mounted) return;
-      _inputController.clear();
+      if (!mounted || widget.conversation.id != roomId) return;
+
+      final mergedMap = <String, ChatMessage>{
+        for (final m in _messages) m.id: m,
+        sent.id: sent,
+      };
+      final merged = mergedMap.values.toList()
+        ..sort((a, b) => a.seq.compareTo(b.seq));
+
+      // 原地替换为正式消息并去重，严禁再次触发 scrollToBottom 导致二次回弹。
       setState(() {
-        _replyTarget = null;
-        _pending.clear();
+        _outbox.removeWhere((o) => o.localId == item.localId);
+        _messages = merged;
+        _oldestSeq = merged.isEmpty ? 0 : merged.first.seq;
       });
-      await _loadMessages(silent: true);
-      _scrollController.scrollToBottom(settle: true);
-      if (mounted) {
-        setState(() {
-          _unseen = 0;
-          _atBottom = true;
-        });
-      }
+      unawaited(_cache.saveCachedMessages(_currentUid, roomId, merged));
     } catch (e) {
-      for (final item in queue) {
-        item.uploadingNow = false;
-      }
-      if (!mounted) return;
+      if (!mounted || widget.conversation.id != roomId) return;
+      setState(() => item.status = _OutboxStatus.failed);
       _toast(e.toString().replaceFirst('Exception: ', ''));
-    } finally {
-      if (mounted) setState(() => _sending = false);
     }
+  }
+
+  Future<void> _retryOutboxItem(_OutboxMessage item) async {
+    if (item.status == _OutboxStatus.sending) return;
+    setState(() => item.status = _OutboxStatus.sending);
+    await _deliverOutboxItem(item);
   }
 
   Future<void> _sendVoice(String path, double seconds) async {
-    if (_sending) return;
-    setState(() => _sending = true);
-    try {
-      final bytes = await File(path).readAsBytes();
-      if (bytes.isEmpty) {
-        _toast('录音为空，没发出去');
-        return;
-      }
-      final att = await widget.backend.uploadMedia(
-        bytes: bytes,
-        filename: 'voice_${DateTime.now().millisecondsSinceEpoch}.m4a',
-        kind: 'voice',
-        contentType: 'audio/mp4',
-        duration: seconds,
-      );
-      await widget.backend.sendMessage(
-        conversationId: widget.conversation.id,
-        content: _inputController.text.trim(),
-        attachments: <MessageAttachment>[att],
-      );
-      if (!mounted) return;
-      _inputController.clear();
-      await _loadMessages(silent: true);
-      _scrollController.scrollToBottom(settle: true);
-      if (mounted) {
-        setState(() {
-          _unseen = 0;
-          _atBottom = true;
-        });
-      }
-    } catch (e) {
-      if (!mounted) return;
-      _toast(e.toString().replaceFirst('Exception: ', ''));
-    } finally {
-      if (mounted) setState(() => _sending = false);
-    }
+    final text = _inputController.text.trim();
+    final outboxItem = _OutboxMessage(
+      localId: 'local_voice_${DateTime.now().microsecondsSinceEpoch}',
+      text: text,
+      createdAt: DateTime.now(),
+      voicePath: path,
+      voiceSeconds: seconds,
+    );
+    _inputController.clear();
+    setState(() {
+      _outbox.add(outboxItem);
+      _unseen = 0;
+      _atBottom = true;
+    });
+    _scrollController.scrollToBottom();
+    await _deliverOutboxItem(outboxItem);
   }
 
   Future<void> _pickFiles() async {
-    if (_sending) return;
     final files = await FilePicker.pickFiles();
     if (files.isEmpty) return;
     final added = <PendingAttachment>[];
@@ -1099,25 +1256,31 @@ class _ChatPaneState extends State<ChatPane> {
     if (nextRecent.length > 24) {
       nextRecent.removeRange(24, nextRecent.length);
     }
-    if (mounted) setState(() => _recentStickerIds = nextRecent);
-    await _cache.saveRecentStickers(nextRecent);
-    try {
-      await widget.backend.sendMessage(
-        conversationId: widget.conversation.id,
-        content: '',
-        attachments: <MessageAttachment>[
-          MessageAttachment(id: s.mediaId, kind: 'image', name: s.name),
-        ],
-      );
-      await _loadMessages(silent: true);
-    } catch (e) {
-      _toast(e.toString().replaceFirst('Exception: ', ''));
+    final outboxItem = _OutboxMessage(
+      localId: 'local_sticker_${DateTime.now().microsecondsSinceEpoch}',
+      text: '',
+      createdAt: DateTime.now(),
+      uploadedAttachments: <MessageAttachment>[
+        MessageAttachment(id: s.mediaId, kind: 'image', name: s.name),
+      ],
+    );
+    if (mounted) {
+      setState(() {
+        _recentStickerIds = nextRecent;
+        _outbox.add(outboxItem);
+        _unseen = 0;
+        _atBottom = true;
+      });
     }
+    _scrollController.scrollToBottom();
+    unawaited(_cache.saveRecentStickers(nextRecent));
+    await _deliverOutboxItem(outboxItem);
   }
 
   @override
   Widget build(BuildContext context) {
     final visible = _visibleMessages;
+    final totalCount = visible.length + _outbox.length;
     return Container(
       color: Haiwu.canvas(context),
       child: Column(
@@ -1127,26 +1290,66 @@ class _ChatPaneState extends State<ChatPane> {
             child: Stack(
               children: [
                 Positioned.fill(
-                  child: _loading
+                  child: _loading && totalCount == 0
                       ? const Center(child: CircularProgressIndicator())
-                      : ChatMessageList(
-                          controller: _scrollController,
-                          itemCount: visible.length,
-                          onLoadMore: _loadOlder,
-                          onAtBottomChanged: (value) {
-                            if (!mounted) return;
-                            setState(() {
-                              _atBottom = value;
-                              if (value) _unseen = 0;
-                            });
-                          },
-                          emptyBuilder: (_) => const EmptyHint(
-                            icon: Icons.chat_bubble_outline_rounded,
-                            text: '还没有消息，发一句开场吧',
-                          ),
-                          itemBuilder: (context, index) =>
-                              _buildItem(context, visible, index),
-                        ),
+                      : _loadError != null && totalCount == 0
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.wifi_off_rounded,
+                                      size: 40,
+                                      color: Haiwu.textSecondary(context),
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Text(
+                                      '加载失败：$_loadError',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: Haiwu.textSecondary(context),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    FilledButton.icon(
+                                      onPressed: () =>
+                                          _loadMessages(initial: true),
+                                      icon: const Icon(Icons.refresh_rounded,
+                                          size: 18),
+                                      label: const Text('加载失败，点击重试'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          : ChatMessageList(
+                              controller: _scrollController,
+                              itemCount: totalCount,
+                              onLoadMore: _loadOlder,
+                              onAtBottomChanged: (value) {
+                                if (!mounted) return;
+                                setState(() {
+                                  _atBottom = value;
+                                  if (value) _unseen = 0;
+                                });
+                              },
+                              emptyBuilder: (_) => const EmptyHint(
+                                icon: Icons.chat_bubble_outline_rounded,
+                                text: '还没有消息，发一句开场吧',
+                              ),
+                              itemBuilder: (context, index) {
+                                if (index < visible.length) {
+                                  return _buildItem(context, visible, index);
+                                }
+                                return _buildOutboxItem(
+                                  context,
+                                  _outbox[index - visible.length],
+                                );
+                              },
+                            ),
                 ),
                 if (!_atBottom)
                   Positioned(
@@ -1162,7 +1365,7 @@ class _ChatPaneState extends State<ChatPane> {
             top: false,
             child: ChatInputBar(
               controller: _inputController,
-              enabled: !_sending,
+              enabled: true,
               pending: _pending,
               onSendText: _sendText,
               onSendVoice: _sendVoice,
@@ -1401,7 +1604,27 @@ class _ChatPaneState extends State<ChatPane> {
     );
   }
 
-  Widget _buildBubble(BuildContext context, ChatMessage msg) {
+  Widget _buildOutboxItem(BuildContext context, _OutboxMessage item) {
+    final profile = widget.backend.currentProfile;
+    final session = widget.backend.currentSession;
+    final msg = item.toDisplayMessage(
+      conversationId: widget.conversation.id,
+      senderId: _currentUid,
+      senderName: profile?.displayName ?? session?.displayName ?? _currentUid,
+      senderAvatarUrl: profile?.avatarUrl ?? session?.avatarUrl,
+    );
+    return _buildBubble(
+      context,
+      msg,
+      outbox: item,
+    );
+  }
+
+  Widget _buildBubble(
+    BuildContext context,
+    ChatMessage msg, {
+    _OutboxMessage? outbox,
+  }) {
     final mine = msg.isMine;
     final highlighted = _highlightedSeq == msg.seq;
     final textColor =
@@ -1429,8 +1652,8 @@ class _ChatPaneState extends State<ChatPane> {
     );
 
     return GestureDetector(
-      onLongPress: () => _handleBubbleMenu(msg),
-      onSecondaryTap: () => _handleBubbleMenu(msg),
+      onLongPress: outbox == null ? () => _handleBubbleMenu(msg) : null,
+      onSecondaryTap: outbox == null ? () => _handleBubbleMenu(msg) : null,
       behavior: HitTestBehavior.translucent,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
@@ -1440,6 +1663,30 @@ class _ChatPaneState extends State<ChatPane> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (!mine) ...[avatar, const SizedBox(width: 8)],
+            if (mine && outbox != null)
+              Padding(
+                padding: const EdgeInsets.only(right: 6, top: 8),
+                child: outbox.status == _OutboxStatus.failed
+                    ? GestureDetector(
+                        onTap: () => _retryOutboxItem(outbox),
+                        child: const Tooltip(
+                          message: '发送失败，点击重发',
+                          child: Icon(
+                            Icons.error_rounded,
+                            size: 18,
+                            color: Color(0xFFE11D48),
+                          ),
+                        ),
+                      )
+                    : SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.8,
+                          color: Haiwu.textSecondary(context),
+                        ),
+                      ),
+              ),
             Flexible(
               child: Column(
                 crossAxisAlignment:
@@ -1507,7 +1754,12 @@ class _ChatPaneState extends State<ChatPane> {
                             padding: EdgeInsets.only(
                               top: msg.content.trim().isEmpty ? 0 : 6,
                             ),
-                            child: _buildAttachment(msg, att, textColor),
+                            child: _buildAttachment(
+                              msg,
+                              att,
+                              textColor,
+                              outbox: outbox,
+                            ),
                           ),
                       ],
                     ),
@@ -1525,8 +1777,42 @@ class _ChatPaneState extends State<ChatPane> {
   Widget _buildAttachment(
     ChatMessage msg,
     MessageAttachment att,
-    Color textColor,
-  ) {
+    Color textColor, {
+    _OutboxMessage? outbox,
+  }) {
+    if (att.id.startsWith('local_') && outbox != null) {
+      if (att.kind == 'image') {
+        final rawId = att.id.substring('local_'.length);
+        for (final p in outbox.pendingAttachments) {
+          if (p.id == rawId) {
+            return ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: Image.memory(
+                p.bytes,
+                width: 200,
+                fit: BoxFit.cover,
+              ),
+            );
+          }
+        }
+      }
+      if (att.kind == 'voice') {
+        final secs = (att.duration ?? 1).round().clamp(1, 999);
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.graphic_eq_rounded, size: 18, color: textColor),
+            const SizedBox(width: 6),
+            Text('语音 $secs"', style: TextStyle(fontSize: 13, color: textColor)),
+          ],
+        );
+      }
+      return FileMessageCard(
+        name: att.name ?? '附件',
+        size: att.size,
+        progress: outbox.status == _OutboxStatus.sending ? 0.5 : null,
+      );
+    }
     final url = widget.backend.resolveProtectedMediaUrl(att.id);
     switch (att.kind) {
       case 'image':

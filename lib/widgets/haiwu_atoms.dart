@@ -267,7 +267,7 @@ class SettingsRow extends StatelessWidget {
   }
 }
 
-/// 底部独立悬浮胶囊导航：消息 / 联系人 / 我的，严格单选高亮。
+/// 底部独立悬浮胶囊导航：消息 / 联系人 / 我的，同心圆角 + 图标文字上下居中，严格单选高亮。
 class CapsuleTabBar extends StatelessWidget {
   const CapsuleTabBar({
     super.key,
@@ -285,14 +285,19 @@ class CapsuleTabBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 58,
+      height: 60,
       decoration: BoxDecoration(
         color: Haiwu.surface(context),
-        borderRadius: BorderRadius.circular(29),
+        borderRadius: BorderRadius.circular(30),
+        border: Border.all(
+          color: Haiwu.divider(context).withValues(alpha: 0.7),
+          width: 0.6,
+        ),
         boxShadow: Haiwu.capsuleShadow(context),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+      padding: const EdgeInsets.all(5),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _item(context, 0, Icons.chat_bubble_outline_rounded,
               Icons.chat_bubble_rounded, '消息', unreadCount),
@@ -314,45 +319,48 @@ class CapsuleTabBar extends StatelessWidget {
     int badge,
   ) {
     final selected = index == i;
+    final dark = Haiwu.isDark(context);
     final accent = Haiwu.accent(context);
     final color = selected ? accent : Haiwu.textSecondary(context);
     return Expanded(
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () => onChanged(i),
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
           decoration: BoxDecoration(
             color: selected
-                ? accent.withValues(alpha: 0.10)
+                ? accent.withValues(alpha: dark ? 0.18 : 0.12)
                 : Colors.transparent,
-            borderRadius: BorderRadius.circular(22),
+            borderRadius: BorderRadius.circular(25),
           ),
-          child: Row(
+          child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               Stack(
                 clipBehavior: Clip.none,
                 children: [
-                  Icon(selected ? activeIcon : icon, size: 20, color: color),
+                  Icon(selected ? activeIcon : icon, size: 22, color: color),
                   if (badge > 0)
                     Positioned(
-                      top: -5,
-                      right: -9,
+                      top: -4,
+                      right: -10,
                       child: UnreadBadge(count: badge),
                     ),
                 ],
               ),
-              if (selected) ...[
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: color,
-                  ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  height: 1.1,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: color,
                 ),
-              ],
+              ),
             ],
           ),
         ),

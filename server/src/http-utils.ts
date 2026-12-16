@@ -11,10 +11,14 @@ export class HttpError extends Error {
 
 export function sendJson(res: http.ServerResponse, statusCode: number, payload: unknown): void {
   const body = JSON.stringify(payload);
-  res.writeHead(statusCode, {
+  const headers: Record<string, string | number> = {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': Buffer.byteLength(body),
-  });
+  };
+  if (statusCode === 413) {
+    headers['Connection'] = 'close';
+  }
+  res.writeHead(statusCode, headers);
   res.end(body);
 }
 

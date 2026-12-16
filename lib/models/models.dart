@@ -164,6 +164,22 @@ class MessageAttachment {
         if (size != null) 'size': size,
         if (duration != null) 'duration': duration,
       };
+
+  static MessageAttachment? fromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final id = (raw['id'] ?? '').toString();
+    final kind = (raw['kind'] ?? 'file').toString();
+    if (id.isEmpty) return null;
+    return MessageAttachment(
+      id: id,
+      kind: kind,
+      name: raw['name']?.toString(),
+      mime: raw['mime']?.toString(),
+      size: raw['size'] is num ? (raw['size'] as num).toInt() : null,
+      duration:
+          raw['duration'] is num ? (raw['duration'] as num).toDouble() : null,
+    );
+  }
 }
 
 class ChatMessage {
@@ -223,6 +239,60 @@ class ChatMessage {
       recalled: recalled ?? this.recalled,
       recalledBy: recalledBy ?? this.recalledBy,
       recalledAt: recalledAt ?? this.recalledAt,
+    );
+  }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'conversationId': conversationId,
+        'seq': seq,
+        'senderId': senderId,
+        'senderName': senderName,
+        'content': content,
+        'createdAt': createdAt.millisecondsSinceEpoch,
+        'isMine': isMine,
+        if (senderAvatarUrl != null) 'senderAvatarUrl': senderAvatarUrl,
+        if (replyToId != null) 'replyToId': replyToId,
+        'attachments': attachments.map((a) => a.toJson()).toList(),
+        'recalled': recalled,
+        if (recalledBy != null) 'recalledBy': recalledBy,
+        if (recalledAt != null) 'recalledAt': recalledAt!.millisecondsSinceEpoch,
+      };
+
+  static ChatMessage? fromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final id = (raw['id'] ?? '').toString();
+    final conversationId = (raw['conversationId'] ?? '').toString();
+    if (id.isEmpty || conversationId.isEmpty) return null;
+    final attRaw = raw['attachments'];
+    final attachments = attRaw is List
+        ? attRaw
+            .map(MessageAttachment.fromJson)
+            .whereType<MessageAttachment>()
+            .toList()
+        : const <MessageAttachment>[];
+    final createdMs = raw['createdAt'] is num
+        ? (raw['createdAt'] as num).toInt()
+        : DateTime.now().millisecondsSinceEpoch;
+    final recalledMs =
+        raw['recalledAt'] is num ? (raw['recalledAt'] as num).toInt() : null;
+    return ChatMessage(
+      id: id,
+      conversationId: conversationId,
+      seq: raw['seq'] is num ? (raw['seq'] as num).toInt() : 0,
+      senderId: (raw['senderId'] ?? '').toString(),
+      senderName: (raw['senderName'] ?? '').toString(),
+      content: (raw['content'] ?? '').toString(),
+      createdAt: DateTime.fromMillisecondsSinceEpoch(createdMs),
+      isMine: raw['isMine'] == true,
+      senderAvatarUrl: raw['senderAvatarUrl']?.toString(),
+      replyToId: raw['replyToId']?.toString(),
+      attachments: attachments,
+      recalled: raw['recalled'] == true,
+      recalledBy: raw['recalledBy']?.toString(),
+      recalledAt: recalledMs != null
+          ? DateTime.fromMillisecondsSinceEpoch(recalledMs)
+          : null,
     );
   }
 }

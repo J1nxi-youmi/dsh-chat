@@ -369,6 +369,12 @@ class HttpQingyuBackend implements QingyuBackend {
     _connectWs();
     try {
       await fetchProfile();
+    } on UnauthorizedException {
+      _disconnectWs();
+      _session = null;
+      _profile = null;
+      _notify();
+      rethrow;
     } catch (_) {
       _notify();
     }
@@ -421,6 +427,9 @@ class HttpQingyuBackend implements QingyuBackend {
         .get(_endpoint('/api/me'), headers: _headers())
         .timeout(_timeout);
 
+    if (resp.statusCode == 401) {
+      throw UnauthorizedException(_extractError(resp, '登录凭证已失效，请重新登录'));
+    }
     if (resp.statusCode != 200) {
       throw Exception(_extractError(resp, '获取个人资料失败'));
     }
@@ -462,13 +471,20 @@ class HttpQingyuBackend implements QingyuBackend {
     final headers = _headers(contentType: contentType)
       ..['X-Filename'] = Uri.encodeComponent(filename);
 
-    final resp = await _client
-        .post(
-          _endpoint('/api/me/avatar'),
-          headers: headers,
-          body: bytes,
-        )
-        .timeout(const Duration(seconds: 20));
+    final timeoutSeconds =
+        (60 + (bytes.length / (256 * 1024)).ceil()).clamp(60, 180);
+    final http.Response resp;
+    try {
+      resp = await _client
+          .post(
+            _endpoint('/api/me/avatar'),
+            headers: headers,
+            body: bytes,
+          )
+          .timeout(Duration(seconds: timeoutSeconds));
+    } on TimeoutException {
+      throw Exception('上传头像超时，请检查网络或尝试换一张更小的图片');
+    }
 
     if (resp.statusCode != 200) {
       throw Exception(_extractError(resp, '上传头像失败'));
@@ -737,9 +753,11 @@ class HttpQingyuBackend implements QingyuBackend {
     final headers = _headers(contentType: contentType)
       ..['X-Filename'] = Uri.encodeComponent(filename);
 
+    final timeoutSeconds =
+        (60 + (bytes.length ~/ (256 * 1024))).clamp(60, 600);
     final resp = await _client
         .post(uri, headers: headers, body: bytes)
-        .timeout(const Duration(seconds: 30));
+        .timeout(Duration(seconds: timeoutSeconds));
 
     if (resp.statusCode != 200 && resp.statusCode != 201) {
       throw Exception(_extractError(resp, '上传附件失败'));
@@ -887,6 +905,20 @@ class HttpQingyuBackend implements QingyuBackend {
   }
 
   @override
+  Future<void> deleteFriend(int targetUid) async {
+    final resp = await _client
+        .delete(
+          _endpoint('/api/friends/$targetUid'),
+          headers: _headers(),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '删除好友失败'));
+    }
+    _notify();
+  }
+
+  @override
   Future<String> createDm(int targetUid) async {
     final resp = await _client
         .post(
@@ -996,6 +1028,73 @@ class HttpQingyuBackend implements QingyuBackend {
         .timeout(_timeout);
     if (resp.statusCode != 200) {
       throw Exception(_extractError(resp, '操作群成员失败'));
+    }
+    _notify();
+  }
+
+  @override
+  Future<String> updateGroupTitle(String roomId, String title) async {
+    final resp = await _client
+        .patch(
+          _endpoint('/api/rooms/${Uri.encodeComponent(roomId)}'),
+          headers: _headers(),
+          body: jsonEncode(<String, dynamic>{'title': title.trim()}),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '修改群名称失败'));
+    }
+    final data =
+        jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    _notify();
+    return (data['title'] ?? title.trim()).toString();
+  }
+
+  @override
+  Future<void> dissolveGroup(String roomId) async {
+    final resp = await _client
+        .delete(
+          _endpoint('/api/rooms/${Uri.encodeComponent(roomId)}'),
+          headers: _headers(),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '解散群聊失败'));
+    }
+    _notify();
+  }
+
+  @override
+  Future<void> transferGroupOwner(String roomId, int targetUid) async {
+    final resp = await _client
+        .post(
+          _endpoint('/api/rooms/${Uri.encodeComponent(roomId)}/transfer'),
+          headers: _headers(),
+          body: jsonEncode(<String, dynamic>{'target_uid': targetUid}),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '转让群主失败'));
+    }
+    _notify();
+  }
+
+  @override
+  Future<void> updateGroupMemberRole(
+    String roomId,
+    int targetUid,
+    String role,
+  ) async {
+    final resp = await _client
+        .patch(
+          _endpoint(
+              '/api/rooms/${Uri.encodeComponent(roomId)}/members/$targetUid'),
+          headers: _headers(),
+          body: jsonEncode(<String, dynamic>{'role': role}),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '修改成员角色失败'));
     }
     _notify();
   }
@@ -1178,13 +1277,20 @@ class HttpQingyuBackend implements QingyuBackend {
   }) async {
     final headers = _headers(contentType: contentType)
       ..['X-Filename'] = Uri.encodeComponent(filename);
-    final resp = await _client
-        .post(
-          _endpoint('/api/admin/bots/$botUid/avatar'),
-          headers: headers,
-          body: bytes,
-        )
-        .timeout(const Duration(seconds: 20));
+    final timeoutSeconds =
+        (60 + (bytes.length / (256 * 1024)).ceil()).clamp(60, 180);
+    final http.Response resp;
+    try {
+      resp = await _client
+          .post(
+            _endpoint('/api/admin/bots/$botUid/avatar'),
+            headers: headers,
+            body: bytes,
+          )
+          .timeout(Duration(seconds: timeoutSeconds));
+    } on TimeoutException {
+      throw Exception('上传 Bot 头像超时，请检查网络或确认服务端已更新 10MB 限制');
+    }
     if (resp.statusCode != 200) {
       throw Exception(_extractError(resp, '上传 Bot 头像失败'));
     }

@@ -14,7 +14,6 @@ import {
 import {
   ADMIN_UID,
   allocateHumanUid,
-  BOT_DSH_UID,
   runWriteTx,
   withWriteQueue,
 } from './db.js';
@@ -26,7 +25,7 @@ import {
   readRawBody,
 } from './http-utils.js';
 
-const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // 2MB
+const MAX_AVATAR_BYTES = 10 * 1024 * 1024; // 10MB
 
 export interface AuthContext {
   uid: number;
@@ -195,21 +194,6 @@ export async function handleRegister(
       VALUES (?, ?, ?, ?, ?, '', '', ?)
     `).run(deviceId, uid, platform, deviceName, tokenHash, now);
 
-    // 自动建立与 DSH Bot 90001 的私聊会话
-    const dmId = `dm:${uid}_${BOT_DSH_UID}`;
-    db.prepare(`
-      INSERT OR IGNORE INTO rooms (id, type, title, last_seq, updated_at)
-      VALUES (?, 'dm', '', 0, ?)
-    `).run(dmId, now);
-    db.prepare(`
-      INSERT OR IGNORE INTO room_members (room_id, uid, role, read_seq, joined_at)
-      VALUES (?, ?, 'member', 0, ?)
-    `).run(dmId, uid, now);
-    db.prepare(`
-      INSERT OR IGNORE INTO room_members (room_id, uid, role, read_seq, joined_at)
-      VALUES (?, ?, 'member', 0, ?)
-    `).run(dmId, BOT_DSH_UID, now);
-
     return {
       uid,
       role: 'member',
@@ -352,7 +336,7 @@ export async function handleUploadAvatar(
     throw new HttpError(400, '头像文件内容为空');
   }
   if (extracted.bytes.length > MAX_AVATAR_BYTES) {
-    throw new HttpError(413, '头像图片不能超过 2MB');
+    throw new HttpError(413, '头像图片不能超过 10MB');
   }
 
   const detected = detectImageType(extracted.bytes);

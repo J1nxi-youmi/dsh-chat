@@ -6,6 +6,7 @@ on:
     # 插件（plugin/）与服务端（server/）不触发客户端打包；纯文档改动也不出新版。
     paths-ignore:
       - 'plugin/**'
+      - '.github/workflows/plugin.yml'
       - 'server/**'
       - 'docs/**'
       - '**/*.md'

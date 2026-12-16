@@ -10,6 +10,7 @@ import {
 } from './src/crypto.js';
 import { ADMIN_UID, allocateBotUid, openDatabase, runWriteTx } from './src/db.js';
 import { loadEnvFile } from './src/env.js';
+import { cleanupUnauthorizedBotRooms } from './src/friends.js';
 import { detectImageType } from './src/http-utils.js';
 
 loadEnvFile();
@@ -40,6 +41,10 @@ function printUsage(): void {
 
   npx tsx cli.ts list-users
       列出当前数据库中的所有用户与 Bot
+
+  npx tsx cli.ts cleanup-bot-rooms [--apply] [--backfill-admin-friend]
+      扫描并清理非授权账号与 Bot 之间默认生成的私聊房间、成员关系及历史记录
+      （默认仅预览，加 --apply 执行删除；加 --backfill-admin-friend 为管理员 10001 补写已有 Bot 的好友关系）
 `);
 }
 
@@ -56,8 +61,8 @@ function installAvatarFile(uid: number, avatarFilePath: string): string {
     throw new Error(`头像文件不存在：${resolved}`);
   }
   const bytes = fs.readFileSync(resolved);
-  if (bytes.length === 0 || bytes.length > 2 * 1024 * 1024) {
-    throw new Error('头像文件不能为空且大小不能超过 2MB');
+  if (bytes.length === 0 || bytes.length > 10 * 1024 * 1024) {
+    throw new Error('头像文件不能为空且大小不能超过 10MB');
   }
   const detected = detectImageType(bytes);
   if (!detected) {
@@ -266,6 +271,31 @@ async function main(): Promise<void> {
       .prepare('SELECT uid, role, nickname, avatar_url, created_at FROM users ORDER BY uid ASC')
       .all();
     console.table(users);
+    return;
+  }
+
+  if (command === 'cleanup-bot-rooms') {
+    const apply = args.includes('--apply');
+    const backfillAdminFriend = args.includes('--backfill-admin-friend');
+    const result = await cleanupUnauthorizedBotRooms(db, { apply, backfillAdminFriend });
+
+    console.log(
+      result.dry_run
+        ? '[预览模式] 以下非授权账号与 Bot 的默认私聊房间将被清理（加 --apply 执行）：'
+        : `[已执行] 共清理 ${result.deleted_count} 个非授权 Bot 私聊房间（含成员与历史消息）：`,
+    );
+    if (result.unauthorized_rooms.length > 0) {
+      console.table(result.unauthorized_rooms);
+    } else {
+      console.log('  无需要清理的非授权 Bot 私聊房间。');
+    }
+    if (result.backfilled_admin_bots.length > 0) {
+      console.log(
+        result.dry_run
+          ? `[预览模式] 将为管理员 ${ADMIN_UID} 补写以下 Bot 的好友关系：${result.backfilled_admin_bots.join(', ')}`
+          : `[已执行] 已为管理员 ${ADMIN_UID} 补写以下 Bot 的好友关系：${result.backfilled_admin_bots.join(', ')}`,
+      );
+    }
     return;
   }
 

@@ -1,5 +1,15 @@
 import '../models/models.dart';
 
+/// 服务端明确返回 401（Token 被吊销/改密/过期）时抛出，用于自动恢复会话失败后退回登录页。
+class UnauthorizedException implements Exception {
+  const UnauthorizedException([this.message = '登录凭证已失效，请重新登录']);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// 青屿 IM v2.3 统一后端接口。
 abstract class QingyuBackend {
   ServerInfo get serverInfo;
@@ -99,6 +109,9 @@ abstract class QingyuBackend {
 
   Future<void> rejectFriendRequest(String requestId);
 
+  /// 删除好友关系。
+  Future<void> deleteFriend(int targetUid);
+
   /// 创建或获取私聊房间。
   Future<String> createDm(int targetUid);
 
@@ -114,8 +127,20 @@ abstract class QingyuBackend {
   /// 向已有群聊添加成员。
   Future<List<RoomMember>> addGroupMembers(String roomId, List<int> memberUids);
 
-  /// 群主移出成员或普通成员退群。
+  /// 群主移出成员或成员（含群主）退群。
   Future<void> removeGroupMember(String roomId, int targetUid);
+
+  /// 修改群聊名称（群主/管理员）。
+  Future<String> updateGroupTitle(String roomId, String title);
+
+  /// 解散群聊（仅群主）。
+  Future<void> dissolveGroup(String roomId);
+
+  /// 转让群主（仅群主）。
+  Future<void> transferGroupOwner(String roomId, int targetUid);
+
+  /// 设置或取消群管理员（仅群主，role = 'admin' | 'member'）。
+  Future<void> updateGroupMemberRole(String roomId, int targetUid, String role);
 
   /// 设备列表与吊销。
   Future<List<DeviceInfo>> fetchDevices();

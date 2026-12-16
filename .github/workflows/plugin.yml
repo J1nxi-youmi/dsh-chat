@@ -36,6 +36,10 @@ jobs:
         working-directory: plugin
         run: node test/metadata.test.mjs
 
+      - name: 青屿双向桥接全功能测试
+        working-directory: plugin
+        run: node test/qingyu-bridge.test.mjs
+
   package:
     needs: test
     runs-on: ubuntu-latest
@@ -78,38 +82,63 @@ jobs:
         with:
           path: dist
 
-      - name: 发到 plugin-v<版本> 的 Release
+      - name: 发到 plugin-latest 的 Release（仅保留最新构建）
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           VERSION: ${{ needs.package.outputs.version }}
         run: |
           set -euo pipefail
-          TAG="plugin-v${VERSION}"
+          TAG="plugin-latest"
+          TGZ_PATH=$(ls dist/*/*.tgz | head -n 1)
+          TGZ_NAME=$(basename "$TGZ_PATH")
+          SHA256=$(sha256sum "$TGZ_PATH" | cut -d' ' -f1)
+          SIZE=$(stat -c%s "$TGZ_PATH")
           cat > NOTES.md <<EOF
-          dsh-plugin-chat v${VERSION}（提交 ${GITHUB_SHA}）
+          最新版本：v${VERSION}
 
-          解包 dsh-plugin-chat-${VERSION}.tgz，把 package/ 里的内容放进 DSH 的插件目录，
-          在 profile 的 cordis.patch.yml 里启用（配置项见 plugin/README.md），改完重启 DSH。
+          ### 安装与更新
+
+          解包 \`${TGZ_NAME}\`，把 \`package/\` 里的内容放进 DSH 的插件目录（在 DSH「设置 → 青屿 IM」中可视化配置，详细说明见 \`plugin/README.md\`），更新完重启 DSH。
+
+          ### 校验
+
+          \`\`\`
+          ${TGZ_NAME}  size=${SIZE}  sha256=${SHA256}
+          commit = ${GITHUB_SHA}
+          \`\`\`
+
+          <!-- plugin-version:${VERSION} -->
           EOF
-          gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1 \
-            || gh release create "$TAG" --repo "$REPO" --prerelease --title "插件 v${VERSION}" --notes-file NOTES.md
-          gh release upload "$TAG" dist/*/*.tgz --repo "$REPO" --clobber
-          # 插件版本永远标成「预发布」：GitHub 的 releases/latest 只认正式版，
-          # 不然 App 的「检查更新」会把插件当成自己的新版本。
-          gh release edit "$TAG" --repo "$REPO" --prerelease
-          echo "已发布 $TAG（预发布）"
 
-      - name: 把历史插件 Release 也标成预发布
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            # 清理旧版本残留的 .tgz 附件，保证 Release 里始终只有最新一份安装包
+            gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name' \
+              | while read -r asset; do
+                  [ -n "$asset" ] || continue
+                  if [ "$asset" != "$TGZ_NAME" ]; then
+                    gh release delete-asset "$TAG" "$asset" --repo "$REPO" --yes || true
+                  fi
+                done
+            gh release upload "$TAG" "$TGZ_PATH" --repo "$REPO" --clobber
+            # 插件版本永远标成「预发布」：GitHub 的 releases/latest 只认正式版，
+            # 不然 App 的「检查更新」会把插件当成自己的新版本。
+            gh release edit "$TAG" --repo "$REPO" --prerelease --title "插件最新构建" --notes-file NOTES.md
+          else
+            gh release create "$TAG" "$TGZ_PATH" --repo "$REPO" --prerelease --title "插件最新构建" --notes-file NOTES.md
+          fi
+          echo "已发布 $TAG（v${VERSION}，预发布）"
+
+      - name: 清理历史 plugin-v* Release 与标签（仅保留最新构建）
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           gh api "repos/$REPO/releases?per_page=100" \
-            --jq '.[] | select(.tag_name | startswith("plugin-v")) | select(.prerelease == false) | .tag_name' \
+            --jq '.[] | select(.tag_name | startswith("plugin-v")) | .tag_name' \
             | while read -r old; do
                 [ -n "$old" ] || continue
-                gh release edit "$old" --repo "$REPO" --prerelease
-                echo "已把 $old 标成预发布"
+                gh release delete "$old" --repo "$REPO" --yes --cleanup-tag || true
+                echo "已清理旧插件 Release：$old"
               done

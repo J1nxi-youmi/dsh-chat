@@ -13,7 +13,7 @@ import {
 import { ADMIN_UID, allocateBotUid, runWriteTx } from './db.js';
 import { detectImageType, extractFileUpload, HttpError, readRawBody } from './http-utils.js';
 
-const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+const MAX_AVATAR_BYTES = 10 * 1024 * 1024;
 
 function assertAdmin(auth: AuthContext): void {
   // 严格校验 uid === 10001 && role === 'admin'，否则返回 404 隐藏管理员接口存在性
@@ -175,7 +175,7 @@ export async function handleAdminUploadBotAvatar(
     throw new HttpError(400, '头像文件内容为空');
   }
   if (extracted.bytes.length > MAX_AVATAR_BYTES) {
-    throw new HttpError(413, '头像大小不能超过 2MB');
+    throw new HttpError(413, '头像大小不能超过 10MB');
   }
 
   const detected = detectImageType(extracted.bytes);

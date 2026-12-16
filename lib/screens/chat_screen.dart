@@ -40,7 +40,6 @@ class _OutboxMessage {
     this.uploadedAttachments = const <MessageAttachment>[],
     this.voicePath,
     this.voiceSeconds,
-    this.status = _OutboxStatus.sending,
   });
 
   final String localId;
@@ -50,7 +49,7 @@ class _OutboxMessage {
   List<MessageAttachment> uploadedAttachments;
   final String? voicePath;
   final double? voiceSeconds;
-  _OutboxStatus status;
+  _OutboxStatus status = _OutboxStatus.sending;
 
   ChatMessage toDisplayMessage({
     required String conversationId,

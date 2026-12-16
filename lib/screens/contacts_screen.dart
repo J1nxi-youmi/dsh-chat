@@ -257,6 +257,7 @@ class ContactsView extends StatefulWidget {
     super.key,
     required this.backend,
     required this.groups,
+    this.onOpenProfile,
     required this.onOpenRoom,
     required this.onRefreshNeeded,
     required this.onPendingCountChanged,
@@ -264,6 +265,7 @@ class ContactsView extends StatefulWidget {
 
   final QingyuBackend backend;
   final List<Conversation> groups;
+  final VoidCallback? onOpenProfile;
   final Future<void> Function(String roomId) onOpenRoom;
   final Future<void> Function() onRefreshNeeded;
   final ValueChanged<int> onPendingCountChanged;
@@ -381,18 +383,28 @@ class _ContactsViewState extends State<ContactsView> {
   }
 
   Widget _header(BuildContext context) {
+    final session = widget.backend.currentSession;
+    final profile = widget.backend.currentProfile;
+    final avatarUrl = widget.backend.resolveMediaUrl(
+      profile?.avatarUrl ?? session?.avatarUrl,
+    );
     return SafeArea(
       bottom: false,
       child: SizedBox(
-        height: 52,
+        height: 58,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
+          padding: const EdgeInsets.fromLTRB(14, 0, 6, 0),
           child: Row(
             children: [
+              GestureDetector(
+                onTap: widget.onOpenProfile,
+                child: QingyuAvatar(imageUrl: avatarUrl, size: 34),
+              ),
+              const SizedBox(width: 10),
               Text(
                 '联系人',
                 style: TextStyle(
-                  fontSize: 19,
+                  fontSize: 18,
                   fontWeight: FontWeight.w700,
                   color: Haiwu.textPrimary(context),
                 ),
@@ -403,8 +415,8 @@ class _ContactsViewState extends State<ContactsView> {
                 onPressed: _openCreateMenu,
                 icon: Icon(
                   Icons.add_rounded,
-                  size: 24,
-                  color: Haiwu.textSecondary(context),
+                  size: 26,
+                  color: Haiwu.textPrimary(context),
                 ),
               ),
             ],

@@ -256,6 +256,7 @@ class _HomeShellState extends State<HomeShell> {
                   groups: _conversations
                       .where((c) => c.type == ConversationType.group)
                       .toList(),
+                  onOpenProfile: _openProfile,
                   onOpenRoom: (roomId) => _openRoomById(roomId),
                   onRefreshNeeded: () => _loadConversations(silent: true),
                   onPendingCountChanged: (count) {
@@ -327,7 +328,7 @@ class _HomeShellState extends State<HomeShell> {
       children: [
         _buildHeader(context),
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+          padding: const EdgeInsets.fromLTRB(14, 2, 14, 10),
           child: QingyuSearchField(
             controller: _roomSearchController,
             hintText: '搜索会话或联系人',
@@ -355,44 +356,77 @@ class _HomeShellState extends State<HomeShell> {
     final avatarUrl = widget.backend.resolveMediaUrl(
       profile?.avatarUrl ?? session?.avatarUrl,
     );
+    final displayName =
+        profile?.displayName ?? session?.displayName ?? '青屿 IM';
+    final serverName = widget.backend.serverInfo.name;
     return SafeArea(
       bottom: false,
       child: SizedBox(
-        height: 54,
+        height: 58,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 4, 0),
+          padding: const EdgeInsets.fromLTRB(14, 0, 6, 0),
           child: Row(
             children: [
               GestureDetector(
                 onTap: _openProfile,
-                child: QingyuAvatar(imageUrl: avatarUrl, size: 34),
+                child: QingyuAvatar(imageUrl: avatarUrl, size: 38),
               ),
               const SizedBox(width: 10),
-              Text(
-                '青屿 IM',
-                style: TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w700,
-                  color: Haiwu.textPrimary(context),
+              Expanded(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _openProfile,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        displayName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w700,
+                          height: 1.15,
+                          color: Haiwu.textPrimary(context),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Row(
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: const BoxDecoration(
+                              color: Haiwu.online,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              '在线 · $serverName',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Haiwu.textSecondary(context),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(width: 6),
-              Container(
-                width: 7,
-                height: 7,
-                decoration: const BoxDecoration(
-                  color: Haiwu.online,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const Spacer(),
               IconButton(
                 tooltip: '添加好友或发起群聊',
                 onPressed: _openCreateMenu,
                 icon: Icon(
                   Icons.add_rounded,
-                  size: 24,
-                  color: Haiwu.textSecondary(context),
+                  size: 26,
+                  color: Haiwu.textPrimary(context),
                 ),
               ),
             ],
@@ -504,7 +538,7 @@ class _HomeShellState extends State<HomeShell> {
           padding: const EdgeInsets.only(bottom: 100),
           itemCount: visible.length,
           separatorBuilder: (_, _) => Padding(
-            padding: const EdgeInsets.only(left: 72),
+            padding: const EdgeInsets.only(left: 76),
             child: Container(height: 0.5, color: Haiwu.divider(context)),
           ),
           itemBuilder: (context, index) =>
@@ -546,9 +580,9 @@ class _HomeShellState extends State<HomeShell> {
         },
         onLongPress: () => _showRoomMenu(conv),
         child: SizedBox(
-          height: 68,
+          height: 70,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
               children: [
                 Stack(
@@ -556,7 +590,7 @@ class _HomeShellState extends State<HomeShell> {
                   children: [
                     QingyuAvatar(
                       imageUrl: avatarUrl,
-                      size: 46,
+                      size: 48,
                       isGroup: isGroup,
                     ),
                     Positioned(
@@ -574,29 +608,35 @@ class _HomeShellState extends State<HomeShell> {
                     children: [
                       Row(
                         children: [
-                          Flexible(
-                            child: Text(
-                              conv.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 15,
-                                fontWeight: conv.unreadCount > 0
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                                color: Haiwu.textPrimary(context),
-                              ),
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    conv.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 15.5,
+                                      fontWeight: conv.unreadCount > 0
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                      color: Haiwu.textPrimary(context),
+                                    ),
+                                  ),
+                                ),
+                                if (isBot) ...[
+                                  const SizedBox(width: 6),
+                                  const BotBadge(dense: true),
+                                ],
+                              ],
                             ),
                           ),
-                          if (isBot) ...[
-                            const SizedBox(width: 6),
-                            const BotBadge(dense: true),
-                          ],
-                          const Spacer(),
+                          const SizedBox(width: 8),
                           Text(
                             _formatTime(conv.lastMessageAt),
                             style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 11.5,
                               color: Haiwu.textSecondary(context),
                             ),
                           ),

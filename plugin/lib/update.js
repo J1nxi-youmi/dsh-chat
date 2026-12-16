@@ -1,8 +1,8 @@
 /**
  * 插件自己的版本检查。
  *
- * 插件在 GitHub 上发的是 `plugin-v<版本>` 的 Release（都是预发布），这里拉一份 release
- * 列表，挑出比当前版本新的最高版本。网络不通、限流、超时都当「没有新版本」：
+ * 插件在 GitHub 上固定发到 `plugin-latest` 的预发布 Release（同时兼容历史 `plugin-v<版本>`），
+ * 这里拉一份 release 列表，挑出比当前版本新的最高版本。网络不通、限流、超时都当「没有新版本」：
  * 不抛错、不挡服务，最多在日志里留一行。
  */
 
@@ -17,6 +17,28 @@ export function parsePluginTag(tag) {
   const minor = Number(match[2]);
   const patch = Number(match[3]);
   return { version: `${major}.${minor}.${patch}`, major, minor, patch };
+}
+
+/** 从 `plugin-latest` 或 `plugin-vX.Y.Z` Release 对象中提取语义化版本号。 */
+export function parsePluginReleaseVersion(release) {
+  if (!release || typeof release !== 'object') return null;
+  const tag = String(release.tag_name ?? '').trim();
+  const byTag = parsePluginTag(tag);
+  if (byTag) return byTag.version;
+  if (tag !== 'plugin-latest') return null;
+
+  const body = String(release.body ?? '');
+  const marker = /<!--\s*plugin-version:(\d+\.\d+\.\d+)\s*-->/.exec(body);
+  if (marker) return marker[1];
+  const heading = /最新版本[：:]\s*v?(\d+\.\d+\.\d+)/.exec(body);
+  if (heading) return heading[1];
+  if (Array.isArray(release.assets)) {
+    for (const asset of release.assets) {
+      const m = /dsh-plugin-chat-(\d+\.\d+\.\d+)\.tgz$/i.exec(String(asset?.name ?? ''));
+      if (m) return m[1];
+    }
+  }
+  return null;
 }
 
 /** 语义化比较：a 比 b 新返回 1，一样返回 0，旧返回 -1。 */
@@ -47,11 +69,11 @@ export function pickPluginRelease(releases, current) {
   let best = null;
   for (const release of Array.isArray(releases) ? releases : []) {
     if (!release || release.draft) continue;
-    const parsed = parsePluginTag(release.tag_name);
-    if (!parsed) continue;
-    if (compareVersions(parsed.version, current) <= 0) continue;
-    if (!best || compareVersions(parsed.version, best.version) > 0) {
-      best = { version: parsed.version, release };
+    const version = parsePluginReleaseVersion(release);
+    if (!version) continue;
+    if (compareVersions(version, current) <= 0) continue;
+    if (!best || compareVersions(version, best.version) > 0) {
+      best = { version, release };
     }
   }
   if (!best) return null;

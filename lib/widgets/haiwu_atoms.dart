@@ -417,3 +417,212 @@ String formatCapsuleTime(DateTime dt) {
   }
   return '${local.year}/${local.month}/${local.day} ${two(local.hour)}:${two(local.minute)}';
 }
+
+/// 顶部「+」下拉悬浮气泡菜单项。
+class AnchoredMenuItem {
+  const AnchoredMenuItem({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Future<void> Function() onTap;
+}
+
+/// 在触发按钮正下方弹出微信风格的紧凑下拉气泡（带顶部小三角箭头）。
+Future<void> showAnchoredActionMenu({
+  required BuildContext context,
+  required GlobalKey anchorKey,
+  required List<AnchoredMenuItem> items,
+}) async {
+  final box = anchorKey.currentContext?.findRenderObject() as RenderBox?;
+  final media = MediaQuery.of(context);
+  final screenSize = media.size;
+  const double menuWidth = 166;
+  const double arrowHeight = 7;
+  const double arrowWidth = 14;
+  const double sideMargin = 10;
+
+  final double anchorCenterX = box != null
+      ? box.localToGlobal(Offset(box.size.width / 2, 0)).dx
+      : screenSize.width - 30;
+  final double anchorBottomY = box != null
+      ? box.localToGlobal(Offset(0, box.size.height)).dy
+      : media.padding.top + 54;
+
+  final double menuLeft = (anchorCenterX - menuWidth + 24)
+      .clamp(sideMargin, screenSize.width - menuWidth - sideMargin)
+      .toDouble();
+  final double arrowCenterX =
+      (anchorCenterX - menuLeft).clamp(18.0, menuWidth - 18.0).toDouble();
+  final double top = anchorBottomY - 2;
+
+  final picked = await showGeneralDialog<int>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: '关闭菜单',
+    barrierColor: Colors.black.withValues(alpha: 0.08),
+    transitionDuration: const Duration(milliseconds: 140),
+    pageBuilder: (dialogContext, _, _) {
+      final isDark = Theme.of(dialogContext).brightness == Brightness.dark;
+      final bgColor =
+          isDark ? const Color(0xFF2B2F31) : const Color(0xFFFFFFFF);
+      final fgColor =
+          isDark ? const Color(0xFFF0F4F4) : const Color(0xFF141819);
+      final divColor = isDark
+          ? Colors.white.withValues(alpha: 0.08)
+          : const Color(0xFFE7ECEF);
+
+      return Stack(
+        children: [
+          Positioned(
+            left: menuLeft,
+            top: top,
+            width: menuWidth,
+            child: Material(
+              color: Colors.transparent,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: menuWidth,
+                    height: arrowHeight,
+                    child: CustomPaint(
+                      painter: _PopoverArrowPainter(
+                        centerX: arrowCenterX,
+                        width: arrowWidth,
+                        color: bgColor,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: bgColor,
+                      borderRadius: BorderRadius.circular(11),
+                      border: isDark
+                          ? Border.all(
+                              color: Colors.white.withValues(alpha: 0.06),
+                              width: 0.6,
+                            )
+                          : Border.all(
+                              color: const Color(0xFFE4EAEC),
+                              width: 0.8,
+                            ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black
+                              .withValues(alpha: isDark ? 0.42 : 0.14),
+                          blurRadius: 20,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (int i = 0; i < items.length; i++) ...[
+                          if (i > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 48),
+                              child: Container(height: 0.5, color: divColor),
+                            ),
+                          InkWell(
+                            onTap: () => Navigator.of(dialogContext).pop(i),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 13.5,
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    items[i].icon,
+                                    size: 20,
+                                    color: fgColor,
+                                  ),
+                                  const SizedBox(width: 13),
+                                  Expanded(
+                                    child: Text(
+                                      items[i].label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w500,
+                                        color: fgColor,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    },
+    transitionBuilder: (_, anim, _, child) {
+      final curved = CurvedAnimation(parent: anim, curve: Curves.easeOutCubic);
+      return FadeTransition(
+        opacity: curved,
+        child: ScaleTransition(
+          alignment: Alignment(
+            (((menuLeft + arrowCenterX) / screenSize.width) * 2 - 1)
+                .clamp(-1.0, 1.0)
+                .toDouble(),
+            ((top / screenSize.height) * 2 - 1).clamp(-1.0, 1.0).toDouble(),
+          ),
+          scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
+          child: child,
+        ),
+      );
+    },
+  );
+
+  if (picked != null && picked >= 0 && picked < items.length) {
+    await items[picked].onTap();
+  }
+}
+
+class _PopoverArrowPainter extends CustomPainter {
+  const _PopoverArrowPainter({
+    required this.centerX,
+    required this.width,
+    required this.color,
+  });
+
+  final double centerX;
+  final double width;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+    final half = width / 2;
+    final path = Path()
+      ..moveTo(centerX, 0)
+      ..lineTo(centerX - half, size.height + 1)
+      ..lineTo(centerX + half, size.height + 1)
+      ..close();
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PopoverArrowPainter oldDelegate) =>
+      oldDelegate.centerX != centerX ||
+      oldDelegate.width != width ||
+      oldDelegate.color != color;
+}

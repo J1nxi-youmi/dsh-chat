@@ -277,6 +277,7 @@ class ContactsView extends StatefulWidget {
 class _ContactsViewState extends State<ContactsView> {
   FriendsOverview _overview = const FriendsOverview();
   final TextEditingController _searchController = TextEditingController();
+  final GlobalKey _addBtnKey = GlobalKey();
   String _query = '';
   int _tab = 0;
   bool _loading = true;
@@ -411,7 +412,8 @@ class _ContactsViewState extends State<ContactsView> {
               ),
               const Spacer(),
               IconButton(
-                tooltip: '添加好友或新建群聊',
+                key: _addBtnKey,
+                tooltip: '发起群聊或添加朋友',
                 onPressed: _openCreateMenu,
                 icon: Icon(
                   Icons.add_rounded,
@@ -427,40 +429,33 @@ class _ContactsViewState extends State<ContactsView> {
   }
 
   Future<void> _openCreateMenu() async {
-    await showModalBottomSheet<void>(
+    await showAnchoredActionMenu(
       context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.person_add_alt_1_rounded),
-              title: const Text('搜索 UID 加好友'),
-              onTap: () async {
-                Navigator.of(ctx).pop();
-                await openAddFriendDialog(context, widget.backend);
-                await _loadFriends();
-                await widget.onRefreshNeeded();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.group_add_outlined),
-              title: const Text('新建群聊'),
-              onTap: () async {
-                Navigator.of(ctx).pop();
-                final roomId =
-                    await openCreateGroupFlow(context, widget.backend);
-                if (roomId != null && roomId.isNotEmpty) {
-                  await widget.onRefreshNeeded();
-                  await widget.onOpenRoom(roomId);
-                }
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
+      anchorKey: _addBtnKey,
+      items: [
+        AnchoredMenuItem(
+          icon: Icons.chat_bubble_rounded,
+          label: '发起群聊',
+          onTap: () async {
+            if (!mounted) return;
+            final roomId = await openCreateGroupFlow(context, widget.backend);
+            if (roomId != null && roomId.isNotEmpty) {
+              await widget.onRefreshNeeded();
+              await widget.onOpenRoom(roomId);
+            }
+          },
         ),
-      ),
+        AnchoredMenuItem(
+          icon: Icons.person_add_alt_1_rounded,
+          label: '添加朋友',
+          onTap: () async {
+            if (!mounted) return;
+            await openAddFriendDialog(context, widget.backend);
+            await _loadFriends();
+            await widget.onRefreshNeeded();
+          },
+        ),
+      ],
     );
   }
 

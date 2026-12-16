@@ -42,6 +42,7 @@ class _HomeShellState extends State<HomeShell> {
   Set<String> _hiddenRoomIds = <String>{};
   final Map<String, int> _lastKnownSeq = <String, int>{};
   final TextEditingController _roomSearchController = TextEditingController();
+  final GlobalKey _addBtnKey = GlobalKey();
   String _roomQuery = '';
   String? _selectedId;
   int _tabIndex = 0;
@@ -161,46 +162,39 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _openCreateMenu() async {
-    await showModalBottomSheet<void>(
+    await showAnchoredActionMenu(
       context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.person_add_alt_1_rounded),
-              title: const Text('添加好友'),
-              onTap: () async {
-                Navigator.of(ctx).pop();
-                await openAddFriendDialog(context, widget.backend);
-                await _loadConversations(silent: true);
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.group_add_outlined),
-              title: const Text('发起群聊'),
-              onTap: () async {
-                Navigator.of(ctx).pop();
-                List<UserProfile> friends = const <UserProfile>[];
-                try {
-                  friends = (await widget.backend.fetchFriends()).friends;
-                } catch (_) {}
-                if (!mounted) return;
-                final roomId = await openCreateGroupDialog(
-                  context,
-                  widget.backend,
-                  friends,
-                );
-                if (roomId != null && roomId.isNotEmpty) {
-                  await _openRoomById(roomId);
-                }
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
+      anchorKey: _addBtnKey,
+      items: [
+        AnchoredMenuItem(
+          icon: Icons.chat_bubble_rounded,
+          label: '发起群聊',
+          onTap: () async {
+            List<UserProfile> friends = const <UserProfile>[];
+            try {
+              friends = (await widget.backend.fetchFriends()).friends;
+            } catch (_) {}
+            if (!mounted) return;
+            final roomId = await openCreateGroupDialog(
+              context,
+              widget.backend,
+              friends,
+            );
+            if (roomId != null && roomId.isNotEmpty) {
+              await _openRoomById(roomId);
+            }
+          },
         ),
-      ),
+        AnchoredMenuItem(
+          icon: Icons.person_add_alt_1_rounded,
+          label: '添加朋友',
+          onTap: () async {
+            if (!mounted) return;
+            await openAddFriendDialog(context, widget.backend);
+            await _loadConversations(silent: true);
+          },
+        ),
+      ],
     );
   }
 
@@ -421,7 +415,8 @@ class _HomeShellState extends State<HomeShell> {
                 ),
               ),
               IconButton(
-                tooltip: '添加好友或发起群聊',
+                key: _addBtnKey,
+                tooltip: '发起群聊或添加朋友',
                 onPressed: _openCreateMenu,
                 icon: Icon(
                   Icons.add_rounded,

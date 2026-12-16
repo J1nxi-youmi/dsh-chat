@@ -1,13 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../backend/qingyu_backend.dart';
 import '../models/models.dart';
 import '../theme/qingyu_theme.dart';
 import '../widgets/haiwu_atoms.dart';
 import '../widgets/user_avatar.dart';
+import 'group_detail_screen.dart';
+import 'user_profile_screen.dart';
 
 /// 加好友：按 UID 精确搜索，命中后直接发申请。
 Future<void> openAddFriendDialog(
@@ -806,299 +807,40 @@ class _ContactsViewState extends State<ContactsView> {
     );
   }
 
-  Future<void> _leaveGroup(BuildContext sheetCtx, Conversation group) async {
-    final myUid = int.tryParse(widget.backend.currentSession?.uid ?? '') ?? 0;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('退出群聊'),
-        content: const Text('退出后这个群会从你的列表里消失，聊天记录不再显示。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: Theme.of(ctx).colorScheme.error,
-            ),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('退出'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-    try {
-      await widget.backend.removeGroupMember(group.id, myUid);
-      if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
-      await widget.onRefreshNeeded();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('已退出群聊')),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
-      );
-    }
-  }
-
   Future<void> _openFriendProfile(UserProfile friend) async {
-    UserProfile detailed = friend;
-    try {
-      final fetched = await widget.backend.searchUser(
-        int.tryParse(friend.uid) ?? 0,
-      );
-      if (fetched != null) detailed = fetched;
-    } catch (_) {}
-    if (!mounted) return;
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  QingyuAvatar(
-                    imageUrl:
-                        widget.backend.resolveMediaUrl(detailed.avatarUrl),
-                    size: 56,
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                detailed.displayName,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(ctx)
-                                    .textTheme
-                                    .titleLarge
-                                    ?.copyWith(fontWeight: FontWeight.w700),
-                              ),
-                            ),
-                            if (detailed.role == 'bot') ...[
-                              const SizedBox(width: 6),
-                              const BotBadge(),
-                            ],
-                          ],
-                        ),
-                        const SizedBox(height: 2),
-                        InkWell(
-                          onTap: () async {
-                            await Clipboard.setData(
-                              ClipboardData(text: detailed.uid),
-                            );
-                            if (ctx.mounted) {
-                              ScaffoldMessenger.of(ctx).showSnackBar(
-                                const SnackBar(content: Text('UID 已复制')),
-                              );
-                            }
-                          },
-                          child: Text(
-                            'UID: ${detailed.uid}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Haiwu.textSecondary(ctx),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 18),
-              FilledButton.icon(
-                onPressed: () async {
-                  Navigator.of(ctx).pop();
-                  try {
-                    final roomId = await widget.backend.createDm(
-                      int.tryParse(detailed.uid) ?? 0,
-                    );
-                    await widget.onOpenRoom(roomId);
-                  } catch (e) {
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          e.toString().replaceFirst('Exception: ', ''),
-                        ),
-                      ),
-                    );
-                  }
-                },
-                icon: const Icon(Icons.chat_bubble_outline_rounded, size: 18),
-                label: const Text('发消息'),
-              ),
-            ],
-          ),
+    final uid = int.tryParse(friend.uid) ?? 0;
+    if (uid <= 0) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => UserProfileScreen(
+          backend: widget.backend,
+          uid: uid,
+          initialUser: friend,
+          onOpenRoom: widget.onOpenRoom,
+          onFriendChanged: () async {
+            await _loadFriends();
+            await widget.onRefreshNeeded();
+          },
         ),
       ),
     );
+    await _loadFriends();
   }
 
   Future<void> _openGroupSheet(Conversation group) async {
-    List<RoomMember> members = const <RoomMember>[];
-    bool loaded = false;
-    final myUid = int.tryParse(widget.backend.currentSession?.uid ?? '') ?? 0;
-    final addCtrl = TextEditingController();
-
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) {
-          if (!loaded) {
-            loaded = true;
-            widget.backend.fetchRoomMembers(group.id).then((list) {
-              if (ctx.mounted) setLocal(() => members = list);
-            }).catchError((_) {});
-          }
-          var myRole = group.myRole;
-          for (final m in members) {
-            if (m.uid == myUid) myRole = m.role;
-          }
-          return SafeArea(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                0,
-                20,
-                20 + MediaQuery.of(ctx).viewInsets.bottom,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    group.title,
-                    style: Theme.of(ctx)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${members.length} 位成员',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Haiwu.textSecondary(ctx),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 240),
-                    child: ListView.builder(
-                      shrinkWrap: true,
-                      itemCount: members.length,
-                      itemBuilder: (_, i) {
-                        final m = members[i];
-                        return ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: QingyuAvatar(
-                            imageUrl:
-                                widget.backend.resolveMediaUrl(m.avatarUrl),
-                            size: 34,
-                          ),
-                          title: Text(m.nickname),
-                          subtitle: Text(m.role),
-                          trailing: (myRole == 'owner' || myRole == 'admin') &&
-                                  m.uid != myUid &&
-                                  m.role != 'owner'
-                              ? TextButton(
-                                  onPressed: () async {
-                                    try {
-                                      await widget.backend.removeGroupMember(
-                                        group.id,
-                                        m.uid,
-                                      );
-                                      final updated = await widget.backend
-                                          .fetchRoomMembers(group.id);
-                                      if (ctx.mounted) {
-                                        setLocal(() => members = updated);
-                                      }
-                                    } catch (_) {}
-                                  },
-                                  child: const Text('移出'),
-                                )
-                              : null,
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: addCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: '输入 UID 拉人进群',
-                            isDense: true,
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: () async {
-                          final uid = int.tryParse(addCtrl.text.trim());
-                          if (uid == null || uid <= 0) return;
-                          try {
-                            final updated = await widget.backend
-                                .addGroupMembers(group.id, <int>[uid]);
-                            addCtrl.clear();
-                            if (ctx.mounted) setLocal(() => members = updated);
-                          } catch (_) {}
-                        },
-                        child: const Text('添加'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  FilledButton.icon(
-                    onPressed: () {
-                      Navigator.of(ctx).pop();
-                      widget.onOpenRoom(group.id);
-                    },
-                    icon: const Icon(Icons.forum_outlined, size: 18),
-                    label: const Text('进入群聊'),
-                  ),
-                  const SizedBox(height: 6),
-                  TextButton.icon(
-                    onPressed: () => _leaveGroup(ctx, group),
-                    icon: Icon(
-                      Icons.logout_rounded,
-                      size: 18,
-                      color: Theme.of(ctx).colorScheme.error,
-                    ),
-                    label: Text(
-                      '退出群聊',
-                      style: TextStyle(color: Theme.of(ctx).colorScheme.error),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
+    await Navigator.of(context).push<Object?>(
+      MaterialPageRoute<Object?>(
+        builder: (_) => GroupDetailScreen(
+          backend: widget.backend,
+          conversation: group,
+          onOpenRoom: widget.onOpenRoom,
+          onRefreshNeeded: () async {
+            await widget.onRefreshNeeded();
+            await _loadFriends();
+          },
+        ),
       ),
     );
-    addCtrl.dispose();
+    await widget.onRefreshNeeded();
   }
 }

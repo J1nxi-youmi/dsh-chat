@@ -19,6 +19,8 @@ import '../widgets/markdown_message.dart';
 import '../widgets/message_search_dialog.dart';
 import '../widgets/user_avatar.dart';
 import '../widgets/voice_bubble.dart';
+import 'group_detail_screen.dart';
+import 'user_profile_screen.dart';
 
 const List<String> _commonEmojis = <String>[
   '😀', '😁', '😂', '🤣', '😊', '😍', '🥰', '😘',
@@ -143,7 +145,7 @@ class ChatPane extends StatefulWidget {
 
 class _ChatPaneState extends State<ChatPane> {
   static const int _maxImageBytes = 10 * 1024 * 1024;
-  static const int _maxFileBytes = 192 * 1024 * 1024;
+  static const int _maxFileBytes = 100 * 1024 * 1024;
 
   static final Map<String, List<_OutboxMessage>> _globalOutbox =
       <String, List<_OutboxMessage>>{};
@@ -171,6 +173,7 @@ class _ChatPaneState extends State<ChatPane> {
   bool _atBottom = true;
   int _unseen = 0;
   String? _loadError;
+  String? _overrideTitle;
   ChatMessage? _replyTarget;
   int? _highlightedSeq;
   int _oldestSeq = 0;
@@ -270,6 +273,7 @@ class _ChatPaneState extends State<ChatPane> {
   void didUpdateWidget(covariant ChatPane oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.conversation.id != widget.conversation.id) {
+      _overrideTitle = null;
       _replyTarget = null;
       _highlightedSeq = null;
       _unseen = 0;
@@ -574,7 +578,7 @@ class _ChatPaneState extends State<ChatPane> {
       final limit = isImage ? _maxImageBytes : _maxFileBytes;
       if (bytes.length > limit) {
         _toast(
-          '${f.name} 超过大小限制（最大 ${isImage ? 10 : 192}MB）',
+          '${f.name} 超过大小限制（最大 ${isImage ? 10 : 100}MB）',
         );
         continue;
       }
@@ -816,57 +820,57 @@ class _ChatPaneState extends State<ChatPane> {
     );
   }
 
+  Future<void> _clearLocalHistory() async {
+    final ids = <String>{..._hiddenMsgIds};
+    for (final m in _messages) {
+      ids.add(m.id);
+    }
+    if (mounted) setState(() => _hiddenMsgIds = ids);
+    await _cache.saveHiddenMessages(ids);
+    _toast('已清空本机显示的消息');
+  }
+
   Future<void> _openConversationSheet() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.info_outline_rounded),
-              title: Text(_isGroup ? '群成员与拉人' : '对方资料'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                if (_isGroup) {
-                  _openGroupMembersSheet();
-                } else if (widget.conversation.peerUid != null) {
-                  _openUserProfileSheet(
-                    widget.conversation.peerUid!,
-                    fallbackName: widget.conversation.title,
-                    fallbackAvatar: widget.conversation.avatarUrl,
-                  );
-                }
-              },
+    if (_isGroup) {
+      final result = await Navigator.of(context).push<Object?>(
+        MaterialPageRoute<Object?>(
+          builder: (_) => GroupDetailScreen(
+            backend: widget.backend,
+            conversation: widget.conversation.copyWith(
+              title: _overrideTitle ?? widget.conversation.title,
             ),
-            ListTile(
-              leading: const Icon(Icons.search_rounded),
-              title: const Text('查找聊天内容'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                _openSearch();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.cleaning_services_outlined),
-              title: const Text('清空本地记录'),
-              onTap: () async {
-                Navigator.of(ctx).pop();
-                final ids = <String>{..._hiddenMsgIds};
-                for (final m in _messages) {
-                  ids.add(m.id);
-                }
-                setState(() => _hiddenMsgIds = ids);
-                await _cache.saveHiddenMessages(ids);
-                _toast('已清空本机显示的消息');
-              },
-            ),
-            const SizedBox(height: 8),
-          ],
+            onSearchMessages: _openSearch,
+            onClearLocalHistory: _clearLocalHistory,
+            onTitleUpdated: (next) {
+              if (mounted) setState(() => _overrideTitle = next);
+            },
+          ),
         ),
-      ),
-    );
+      );
+      if (result == 'left' && mounted && widget.showBackButton) {
+        Navigator.of(context).pop();
+      }
+      return;
+    }
+
+    final peerUid = widget.conversation.peerUid;
+    if (peerUid != null) {
+      final deleted = await Navigator.of(context).push<bool>(
+        MaterialPageRoute<bool>(
+          builder: (_) => UserProfileScreen(
+            backend: widget.backend,
+            uid: peerUid,
+            fallbackName: _overrideTitle ?? widget.conversation.title,
+            fallbackAvatar: widget.conversation.avatarUrl,
+            onSearchMessages: _openSearch,
+            onClearLocalHistory: _clearLocalHistory,
+          ),
+        ),
+      );
+      if (deleted == true && mounted && widget.showBackButton) {
+        Navigator.of(context).pop();
+      }
+    }
   }
 
   Future<void> _openUserProfileSheet(
@@ -874,213 +878,16 @@ class _ChatPaneState extends State<ChatPane> {
     String? fallbackName,
     String? fallbackAvatar,
   }) async {
-    UserProfile? user;
-    try {
-      user = await widget.backend.searchUser(uid);
-    } catch (_) {}
-    if (!mounted) return;
-    final myUid = int.tryParse(widget.backend.currentSession?.uid ?? '') ?? 0;
-    final name = user?.displayName ?? fallbackName ?? 'UID $uid';
-    final avatar = user?.avatarUrl ?? fallbackAvatar;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  QingyuAvatar(
-                    imageUrl: widget.backend.resolveMediaUrl(avatar),
-                    size: 56,
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                name,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(ctx)
-                                    .textTheme
-                                    .titleLarge
-                                    ?.copyWith(fontWeight: FontWeight.w700),
-                              ),
-                            ),
-                            if (user?.role == 'bot') ...[
-                              const SizedBox(width: 6),
-                              const BotBadge(),
-                            ],
-                          ],
-                        ),
-                        Text(
-                          'UID: $uid',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Haiwu.textSecondary(ctx),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              if (uid != myUid &&
-                  user != null &&
-                  user.role != 'bot' &&
-                  user.friendshipStatus != 'accepted') ...[
-                const SizedBox(height: 16),
-                FilledButton.icon(
-                  onPressed: () async {
-                    try {
-                      await widget.backend.sendFriendRequest(uid);
-                      if (ctx.mounted) Navigator.of(ctx).pop();
-                      _toast('好友申请已发送');
-                    } catch (e) {
-                      _toast(e.toString().replaceFirst('Exception: ', ''));
-                    }
-                  },
-                  icon: const Icon(Icons.person_add_outlined),
-                  label: const Text('加好友'),
-                ),
-              ],
-            ],
-          ),
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => UserProfileScreen(
+          backend: widget.backend,
+          uid: uid,
+          fallbackName: fallbackName,
+          fallbackAvatar: fallbackAvatar,
         ),
       ),
     );
-  }
-
-  Future<void> _openGroupMembersSheet() async {
-    List<RoomMember> members = const <RoomMember>[];
-    bool initialized = false;
-    final addCtrl = TextEditingController();
-    final myUid = int.tryParse(widget.backend.currentSession?.uid ?? '') ?? 0;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) {
-          if (!initialized) {
-            initialized = true;
-            widget.backend.fetchRoomMembers(widget.conversation.id).then((list) {
-              if (ctx.mounted) setLocal(() => members = list);
-            }).catchError((_) {});
-          }
-          String myRole = widget.conversation.myRole;
-          for (final m in members) {
-            if (m.uid == myUid) myRole = m.role;
-          }
-          return SafeArea(
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                8,
-                20,
-                20 + MediaQuery.of(ctx).viewInsets.bottom,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    '${widget.conversation.title} · 群成员（${members.length}）',
-                    style: Theme.of(ctx)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 10),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 240),
-                    child: ListView.builder(
-                      shrinkWrap: true,
-                      itemCount: members.length,
-                      itemBuilder: (_, idx) {
-                        final m = members[idx];
-                        return ListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          leading: QingyuAvatar(
-                            imageUrl:
-                                widget.backend.resolveMediaUrl(m.avatarUrl),
-                            size: 34,
-                          ),
-                          title: Text('${m.nickname} (${m.role})'),
-                          subtitle: Text('UID: ${m.uid}'),
-                          trailing: (myRole == 'owner' || myRole == 'admin') &&
-                                  m.uid != myUid &&
-                                  m.role != 'owner'
-                              ? TextButton(
-                                  onPressed: () async {
-                                    try {
-                                      await widget.backend.removeGroupMember(
-                                          widget.conversation.id, m.uid);
-                                      final updated = await widget.backend
-                                          .fetchRoomMembers(
-                                              widget.conversation.id);
-                                      if (ctx.mounted) {
-                                        setLocal(() => members = updated);
-                                      }
-                                    } catch (_) {}
-                                  },
-                                  child: const Text('移出'),
-                                )
-                              : null,
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: addCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: '输入 UID 添加成员进群',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: () async {
-                          final uid = int.tryParse(addCtrl.text.trim());
-                          if (uid == null || uid <= 0) return;
-                          try {
-                            final updated = await widget.backend
-                                .addGroupMembers(
-                                    widget.conversation.id, <int>[uid]);
-                            addCtrl.clear();
-                            if (ctx.mounted) setLocal(() => members = updated);
-                          } catch (_) {}
-                        },
-                        child: const Text('添加'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-    addCtrl.dispose();
   }
 
   Future<void> _openStickerSheet() async {
@@ -1461,7 +1268,7 @@ class _ChatPaneState extends State<ChatPane> {
                         children: [
                           Flexible(
                             child: Text(
-                              conv.title,
+                              _overrideTitle ?? conv.title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(

@@ -22,6 +22,7 @@ import { AVATARS_DIR, DB_PATH, openDatabase, UPLOADS_DIR } from './src/db.js';
 import { loadEnvFile } from './src/env.js';
 import {
   acceptFriendRequest,
+  deleteFriend,
   listFriends,
   rejectFriendRequest,
   searchUserByUid,
@@ -49,10 +50,14 @@ import {
   addGroupMembers,
   createDmRoom,
   createGroupRoom,
+  dissolveGroupRoom,
   listRoomMembers,
   listUserRooms,
   markRoomRead,
   removeGroupMember,
+  transferGroupOwner,
+  updateGroupMemberRole,
+  updateGroupRoom,
 } from './src/rooms.js';
 import { QingyuWsGateway } from './src/ws.js';
 
@@ -267,6 +272,13 @@ export function createQingyuServer({
         return sendJson(res, 200, result);
       }
 
+      const friendDeleteMatch = pathname.match(/^\/api\/friends\/(\d+)$/);
+      if (method === 'DELETE' && friendDeleteMatch) {
+        const targetUid = Number(friendDeleteMatch[1]);
+        const result = await deleteFriend(db, auth.uid, targetUid);
+        return sendJson(res, 200, result);
+      }
+
       // ---- 7. 会话（Rooms）----
       if (method === 'GET' && pathname === '/api/rooms') {
         return sendJson(res, 200, listUserRooms(db, auth.uid));
@@ -315,10 +327,42 @@ export function createQingyuServer({
       }
 
       const roomMemberDeleteMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/members\/(\d+)$/);
-      if (method === 'DELETE' && roomMemberDeleteMatch) {
+      if (roomMemberDeleteMatch) {
         const roomId = decodeURIComponent(roomMemberDeleteMatch[1]);
         const targetUid = Number(roomMemberDeleteMatch[2]);
-        return sendJson(res, 200, await removeGroupMember(db, roomId, auth.uid, targetUid));
+        if (method === 'DELETE') {
+          return sendJson(res, 200, await removeGroupMember(db, roomId, auth.uid, targetUid));
+        }
+        if (method === 'PATCH') {
+          const body = await readJsonBody(req);
+          const role = String(body.role ?? '');
+          return sendJson(
+            res,
+            200,
+            await updateGroupMemberRole(db, roomId, auth.uid, targetUid, role),
+          );
+        }
+      }
+
+      const roomTransferMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/transfer$/);
+      if (method === 'POST' && roomTransferMatch) {
+        const roomId = decodeURIComponent(roomTransferMatch[1]);
+        const body = await readJsonBody(req);
+        const targetUid = Number(body.target_uid);
+        return sendJson(res, 200, await transferGroupOwner(db, roomId, auth.uid, targetUid));
+      }
+
+      const roomItemMatch = pathname.match(/^\/api\/rooms\/([^/]+)$/);
+      if (roomItemMatch) {
+        const roomId = decodeURIComponent(roomItemMatch[1]);
+        if (method === 'PATCH') {
+          const body = await readJsonBody(req);
+          const title = String(body.title ?? '');
+          return sendJson(res, 200, await updateGroupRoom(db, roomId, auth.uid, title));
+        }
+        if (method === 'DELETE') {
+          return sendJson(res, 200, await dissolveGroupRoom(db, roomId, auth.uid));
+        }
       }
 
       // ---- 8. 消息（幂等写入、增量拉取、撤回）----

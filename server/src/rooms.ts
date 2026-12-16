@@ -386,12 +386,180 @@ export async function addGroupMembers(
   };
 }
 
+function parseGroupGid(roomId: string): number | null {
+  const m = roomId.match(/^group:(\d+)$/);
+  if (!m) return null;
+  const gid = Number(m[1]);
+  return Number.isInteger(gid) && gid > 0 ? gid : null;
+}
+
+export async function updateGroupRoom(
+  db: DatabaseSync,
+  roomId: string,
+  requesterUid: number,
+  titleRaw: string,
+): Promise<{ ok: true; id: string; title: string }> {
+  const title = titleRaw.trim();
+  if (!title || title.length > 64) {
+    throw new HttpError(400, '群名称不能为空且长度不能超过 64 个字符');
+  }
+
+  const now = Date.now();
+  return runWriteTx(db, () => {
+    const myMember = assertRoomMember(db, roomId, requesterUid);
+    const room = db.prepare('SELECT id, type FROM rooms WHERE id = ?').get(roomId) as
+      | { id: string; type: string }
+      | undefined;
+    if (!room || room.type !== 'group') {
+      throw new HttpError(400, '仅群聊支持修改群名称');
+    }
+    if (myMember.role !== 'owner' && myMember.role !== 'admin') {
+      throw new HttpError(403, '仅群主或管理员可以修改群名称');
+    }
+
+    db.prepare('UPDATE rooms SET title = ?, updated_at = ? WHERE id = ?').run(title, now, roomId);
+    const gid = parseGroupGid(roomId);
+    if (gid !== null) {
+      db.prepare('UPDATE groups SET title = ? WHERE gid = ?').run(title, gid);
+    }
+
+    return { ok: true, id: roomId, title };
+  });
+}
+
+export async function dissolveGroupRoom(
+  db: DatabaseSync,
+  roomId: string,
+  requesterUid: number,
+): Promise<{ ok: true; id: string; dissolved: true }> {
+  return runWriteTx(db, () => {
+    const myMember = assertRoomMember(db, roomId, requesterUid);
+    const room = db.prepare('SELECT id, type FROM rooms WHERE id = ?').get(roomId) as
+      | { id: string; type: string }
+      | undefined;
+    if (!room || room.type !== 'group') {
+      throw new HttpError(400, '仅群聊支持解散');
+    }
+    if (myMember.role !== 'owner') {
+      throw new HttpError(403, '仅群主可以解散群聊');
+    }
+
+    db.prepare('DELETE FROM rooms WHERE id = ?').run(roomId);
+    const gid = parseGroupGid(roomId);
+    if (gid !== null) {
+      db.prepare('DELETE FROM groups WHERE gid = ?').run(gid);
+    }
+    return { ok: true, id: roomId, dissolved: true };
+  });
+}
+
+export async function transferGroupOwner(
+  db: DatabaseSync,
+  roomId: string,
+  requesterUid: number,
+  targetUid: number,
+): Promise<{ ok: true; room_id: string; new_owner_uid: number }> {
+  if (!Number.isInteger(targetUid) || targetUid <= 0 || targetUid === requesterUid) {
+    throw new HttpError(400, '请选择有效的目标群成员');
+  }
+
+  const now = Date.now();
+  return runWriteTx(db, () => {
+    const myMember = assertRoomMember(db, roomId, requesterUid);
+    const room = db.prepare('SELECT id, type FROM rooms WHERE id = ?').get(roomId) as
+      | { id: string; type: string }
+      | undefined;
+    if (!room || room.type !== 'group') {
+      throw new HttpError(400, '仅群聊支持转让群主');
+    }
+    if (myMember.role !== 'owner') {
+      throw new HttpError(403, '仅群主可以转让群主身份');
+    }
+
+    const targetMember = db
+      .prepare('SELECT uid FROM room_members WHERE room_id = ? AND uid = ?')
+      .get(roomId, targetUid);
+    if (!targetMember) {
+      throw new HttpError(404, '目标用户不在该群聊中');
+    }
+
+    db.prepare("UPDATE room_members SET role = 'member' WHERE room_id = ? AND uid = ?").run(
+      roomId,
+      requesterUid,
+    );
+    db.prepare("UPDATE room_members SET role = 'owner' WHERE room_id = ? AND uid = ?").run(
+      roomId,
+      targetUid,
+    );
+    const gid = parseGroupGid(roomId);
+    if (gid !== null) {
+      db.prepare('UPDATE groups SET owner_uid = ? WHERE gid = ?').run(targetUid, gid);
+    }
+    db.prepare('UPDATE rooms SET updated_at = ? WHERE id = ?').run(now, roomId);
+
+    return { ok: true, room_id: roomId, new_owner_uid: targetUid };
+  });
+}
+
+export async function updateGroupMemberRole(
+  db: DatabaseSync,
+  roomId: string,
+  requesterUid: number,
+  targetUid: number,
+  roleRaw: string,
+): Promise<{ ok: true; room_id: string; uid: number; role: 'admin' | 'member' }> {
+  const role = roleRaw === 'admin' ? 'admin' : roleRaw === 'member' ? 'member' : null;
+  if (!role) {
+    throw new HttpError(400, '成员角色仅支持 admin 或 member');
+  }
+  if (!Number.isInteger(targetUid) || targetUid <= 0 || targetUid === requesterUid) {
+    throw new HttpError(400, '无效的目标成员 UID');
+  }
+
+  return runWriteTx(db, () => {
+    const myMember = assertRoomMember(db, roomId, requesterUid);
+    const room = db.prepare('SELECT id, type FROM rooms WHERE id = ?').get(roomId) as
+      | { id: string; type: string }
+      | undefined;
+    if (!room || room.type !== 'group') {
+      throw new HttpError(400, '仅群聊支持设置管理员');
+    }
+    if (myMember.role !== 'owner') {
+      throw new HttpError(403, '仅群主可以设置或取消管理员');
+    }
+
+    const targetMember = db
+      .prepare('SELECT role FROM room_members WHERE room_id = ? AND uid = ?')
+      .get(roomId, targetUid) as { role: string } | undefined;
+    if (!targetMember) {
+      throw new HttpError(404, '该用户不在群聊中');
+    }
+    if (targetMember.role === 'owner') {
+      throw new HttpError(400, '不能修改群主角色');
+    }
+
+    db.prepare('UPDATE room_members SET role = ? WHERE room_id = ? AND uid = ?').run(
+      role,
+      roomId,
+      targetUid,
+    );
+
+    return { ok: true, room_id: roomId, uid: targetUid, role };
+  });
+}
+
 export async function removeGroupMember(
   db: DatabaseSync,
   roomId: string,
   requesterUid: number,
   targetUid: number,
-): Promise<{ ok: true; room_id: string; removed_uid: number }> {
+): Promise<{
+  ok: true;
+  room_id: string;
+  removed_uid: number;
+  dissolved?: boolean;
+  new_owner_uid?: number | null;
+}> {
   if (!Number.isInteger(targetUid) || targetUid <= 0) {
     throw new HttpError(400, '无效的成员 UID');
   }
@@ -413,11 +581,59 @@ export async function removeGroupMember(
     }
 
     if (targetMember.role === 'owner') {
-      throw new HttpError(400, '群主不可被移除');
+      // 其他人不能踢群主；但群主本人退出时自动顺延转让给管理员/最早成员，若只剩一人则自动解散。
+      if (targetUid !== requesterUid) {
+        throw new HttpError(400, '群主不可被移除');
+      }
+      const nextOwner = db
+        .prepare(`
+          SELECT uid
+          FROM room_members
+          WHERE room_id = ? AND uid != ?
+          ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END ASC, joined_at ASC
+          LIMIT 1
+        `)
+        .get(roomId, targetUid) as { uid: number } | undefined;
+
+      const gid = parseGroupGid(roomId);
+      if (!nextOwner) {
+        db.prepare('DELETE FROM rooms WHERE id = ?').run(roomId);
+        if (gid !== null) {
+          db.prepare('DELETE FROM groups WHERE gid = ?').run(gid);
+        }
+        return {
+          ok: true,
+          room_id: roomId,
+          removed_uid: targetUid,
+          dissolved: true,
+          new_owner_uid: null,
+        };
+      }
+
+      db.prepare("UPDATE room_members SET role = 'owner' WHERE room_id = ? AND uid = ?").run(
+        roomId,
+        nextOwner.uid,
+      );
+      if (gid !== null) {
+        db.prepare('UPDATE groups SET owner_uid = ? WHERE gid = ?').run(nextOwner.uid, gid);
+      }
+      db.prepare('DELETE FROM room_members WHERE room_id = ? AND uid = ?').run(roomId, targetUid);
+      return {
+        ok: true,
+        room_id: roomId,
+        removed_uid: targetUid,
+        dissolved: false,
+        new_owner_uid: nextOwner.uid,
+      };
     }
 
     if (targetUid !== requesterUid && myMember.role !== 'owner' && myMember.role !== 'admin') {
       throw new HttpError(403, '仅群主或管理员可以移除其他成员');
+    }
+
+    // 管理员不能移除其他管理员，仅群主可移除管理员
+    if (targetUid !== requesterUid && targetMember.role === 'admin' && myMember.role !== 'owner') {
+      throw new HttpError(403, '仅群主可以移除群管理员');
     }
 
     db.prepare('DELETE FROM room_members WHERE room_id = ? AND uid = ?').run(roomId, targetUid);

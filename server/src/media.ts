@@ -9,7 +9,7 @@ import { runWriteTx } from './db.js';
 import { detectImageType, extractFileUpload, HttpError, readRawBody } from './http-utils.js';
 
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024; // 10MB
-const MAX_GENERAL_BYTES = 192 * 1024 * 1024; // 192MB
+const MAX_GENERAL_BYTES = 100 * 1024 * 1024; // 100MB
 
 const ALLOWED_KINDS = new Set(['image', 'voice', 'file', 'video']);
 

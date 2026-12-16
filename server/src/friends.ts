@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { newId } from './crypto.js';
 import { ADMIN_UID, BOT_DSH_UID, runWriteTx } from './db.js';
 import { HttpError } from './http-utils.js';
-import { ensureDmRoomSync } from './rooms.js';
+import { ensureDmRoomSync, makeDmRoomId } from './rooms.js';
 
 export function isBotAccount(user: { uid: number; role: string }): boolean {
   return user.role === 'bot' || user.uid >= BOT_DSH_UID;
@@ -254,6 +254,42 @@ export async function rejectFriendRequest(
     );
     return { ok: true, id: row.id, status: 'rejected' };
   });
+}
+
+export async function deleteFriend(
+  db: DatabaseSync,
+  currentUid: number,
+  targetUid: number,
+): Promise<{ ok: true; uid: number; deleted: boolean }> {
+  if (!Number.isInteger(targetUid) || targetUid <= 0 || targetUid === currentUid) {
+    throw new HttpError(400, '请提供有效的目标 UID');
+  }
+
+  const deleted = await runWriteTx(db, () => {
+    const res = db
+      .prepare(`
+        DELETE FROM friendships
+        WHERE (requester_uid = ? AND addressee_uid = ?)
+           OR (requester_uid = ? AND addressee_uid = ?)
+      `)
+      .run(currentUid, targetUid, targetUid, currentUid);
+
+    const dmId = makeDmRoomId(currentUid, targetUid);
+    db.prepare('DELETE FROM room_members WHERE room_id = ? AND uid = ?').run(dmId, currentUid);
+    const targetUser = db.prepare('SELECT uid, role FROM users WHERE uid = ?').get(targetUid) as
+      | { uid: number; role: string }
+      | undefined;
+    // 若删除的是 Bot 或该私聊已无其他人类成员，直接清理空 DM 房间
+    const remain = db
+      .prepare('SELECT COUNT(*) AS cnt FROM room_members WHERE room_id = ?')
+      .get(dmId) as { cnt: number };
+    if (remain.cnt === 0 || (targetUser && isBotAccount(targetUser))) {
+      db.prepare('DELETE FROM rooms WHERE id = ?').run(dmId);
+    }
+    return Number(res.changes) > 0;
+  });
+
+  return { ok: true, uid: targetUid, deleted };
 }
 
 export function listFriends(db: DatabaseSync, currentUid: number) {

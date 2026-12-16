@@ -889,6 +889,20 @@ class HttpQingyuBackend implements QingyuBackend {
   }
 
   @override
+  Future<void> deleteFriend(int targetUid) async {
+    final resp = await _client
+        .delete(
+          _endpoint('/api/friends/$targetUid'),
+          headers: _headers(),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '删除好友失败'));
+    }
+    _notify();
+  }
+
+  @override
   Future<String> createDm(int targetUid) async {
     final resp = await _client
         .post(
@@ -998,6 +1012,73 @@ class HttpQingyuBackend implements QingyuBackend {
         .timeout(_timeout);
     if (resp.statusCode != 200) {
       throw Exception(_extractError(resp, '操作群成员失败'));
+    }
+    _notify();
+  }
+
+  @override
+  Future<String> updateGroupTitle(String roomId, String title) async {
+    final resp = await _client
+        .patch(
+          _endpoint('/api/rooms/${Uri.encodeComponent(roomId)}'),
+          headers: _headers(),
+          body: jsonEncode(<String, dynamic>{'title': title.trim()}),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '修改群名称失败'));
+    }
+    final data =
+        jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    _notify();
+    return (data['title'] ?? title.trim()).toString();
+  }
+
+  @override
+  Future<void> dissolveGroup(String roomId) async {
+    final resp = await _client
+        .delete(
+          _endpoint('/api/rooms/${Uri.encodeComponent(roomId)}'),
+          headers: _headers(),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '解散群聊失败'));
+    }
+    _notify();
+  }
+
+  @override
+  Future<void> transferGroupOwner(String roomId, int targetUid) async {
+    final resp = await _client
+        .post(
+          _endpoint('/api/rooms/${Uri.encodeComponent(roomId)}/transfer'),
+          headers: _headers(),
+          body: jsonEncode(<String, dynamic>{'target_uid': targetUid}),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '转让群主失败'));
+    }
+    _notify();
+  }
+
+  @override
+  Future<void> updateGroupMemberRole(
+    String roomId,
+    int targetUid,
+    String role,
+  ) async {
+    final resp = await _client
+        .patch(
+          _endpoint(
+              '/api/rooms/${Uri.encodeComponent(roomId)}/members/$targetUid'),
+          headers: _headers(),
+          body: jsonEncode(<String, dynamic>{'role': role}),
+        )
+        .timeout(_timeout);
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '修改成员角色失败'));
     }
     _notify();
   }

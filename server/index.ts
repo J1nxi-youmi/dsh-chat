@@ -237,7 +237,7 @@ export function createQingyuServer({
       // ---- 6. 用户搜索与好友 ----
       if (method === 'GET' && pathname === '/api/users/search') {
         const uidParam = url.searchParams.get('uid') || '';
-        return sendJson(res, 200, searchUserByUid(db, auth.uid, uidParam));
+        return sendJson(res, 200, searchUserByUid(db, auth.uid, uidParam, auth.role));
       }
 
       if (method === 'GET' && pathname === '/api/friends') {
@@ -248,7 +248,7 @@ export function createQingyuServer({
         const body = await readJsonBody(req);
         const targetUid = Number(body.target_uid);
         const note = String(body.note ?? '');
-        const result = await sendFriendRequest(db, auth.uid, targetUid, note);
+        const result = await sendFriendRequest(db, auth.uid, targetUid, note, auth.role);
         return sendJson(res, 200, result);
       }
 
@@ -275,7 +275,7 @@ export function createQingyuServer({
       if (method === 'POST' && pathname === '/api/rooms/dm') {
         const body = await readJsonBody(req);
         const targetUid = Number(body.target_uid);
-        const result = await createDmRoom(db, auth.uid, targetUid);
+        const result = await createDmRoom(db, auth.uid, targetUid, auth.role);
         return sendJson(res, result.created ? 201 : 200, result);
       }
 
@@ -283,7 +283,7 @@ export function createQingyuServer({
         const body = await readJsonBody(req);
         const title = String(body.title ?? '');
         const memberUids = Array.isArray(body.member_uids) ? body.member_uids : [];
-        const result = await createGroupRoom(db, auth.uid, title, memberUids);
+        const result = await createGroupRoom(db, auth.uid, title, memberUids, auth.role);
         return sendJson(res, 201, result);
       }
 
@@ -306,7 +306,11 @@ export function createQingyuServer({
         if (method === 'POST') {
           const body = await readJsonBody(req);
           const memberUids = Array.isArray(body.member_uids) ? body.member_uids : [];
-          return sendJson(res, 200, await addGroupMembers(db, roomId, auth.uid, memberUids));
+          return sendJson(
+            res,
+            200,
+            await addGroupMembers(db, roomId, auth.uid, memberUids, auth.role),
+          );
         }
       }
 

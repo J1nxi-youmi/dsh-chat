@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 
 import { runWriteTx } from './db.js';
+import { hasAcceptedFriendship, isAdminCaller, isBotAccount } from './friends.js';
 import { HttpError } from './http-utils.js';
 
 export function makeDmRoomId(u1: number, u2: number): string {
@@ -48,15 +49,24 @@ export async function createDmRoom(
   db: DatabaseSync,
   uid: number,
   targetUid: number,
+  requesterRole = 'member',
 ): Promise<{ id: string; type: 'dm'; created: boolean }> {
   if (!Number.isInteger(targetUid) || targetUid <= 0) {
     throw new HttpError(400, '无效的目标 UID');
   }
-  const target = db.prepare('SELECT uid FROM users WHERE uid = ?').get(targetUid) as
-    | { uid: number }
+  const target = db.prepare('SELECT uid, role FROM users WHERE uid = ?').get(targetUid) as
+    | { uid: number; role: string }
     | undefined;
   if (!target) {
     throw new HttpError(404, '目标用户不存在');
+  }
+
+  if (
+    isBotAccount(target) &&
+    !isAdminCaller(uid, requesterRole) &&
+    !hasAcceptedFriendship(db, uid, targetUid)
+  ) {
+    throw new HttpError(403, '无权与该私有机器人建立会话');
   }
 
   const now = Date.now();
@@ -69,6 +79,7 @@ export async function createGroupRoom(
   ownerUid: number,
   titleRaw: string,
   memberUidsRaw: unknown[],
+  ownerRole = 'member',
 ): Promise<{ id: string; gid: number; type: 'group'; title: string; member_uids: number[] }> {
   const title = titleRaw.trim();
   if (!title || title.length > 64) {
@@ -85,8 +96,19 @@ export async function createGroupRoom(
   return runWriteTx(db, () => {
     const validMembers: number[] = [];
     for (const memberUid of uniqueMembers) {
-      const exists = db.prepare('SELECT uid FROM users WHERE uid = ?').get(memberUid);
-      if (exists) validMembers.push(memberUid);
+      const target = db.prepare('SELECT uid, role FROM users WHERE uid = ?').get(memberUid) as
+        | { uid: number; role: string }
+        | undefined;
+      if (!target) continue;
+      if (
+        memberUid !== ownerUid &&
+        isBotAccount(target) &&
+        !isAdminCaller(ownerUid, ownerRole) &&
+        !hasAcceptedFriendship(db, ownerUid, memberUid)
+      ) {
+        throw new HttpError(403, '无权邀请未授权的私有机器人入群');
+      }
+      validMembers.push(memberUid);
     }
 
     const insertGroup = db
@@ -301,6 +323,7 @@ export async function addGroupMembers(
   roomId: string,
   requesterUid: number,
   memberUidsRaw: unknown[],
+  requesterRole = 'member',
 ): Promise<{ ok: true; room_id: string; added_uids: number[]; items: RoomMemberInfo[] }> {
   const uniqueUids = new Set<number>();
   for (const raw of memberUidsRaw) {
@@ -325,14 +348,22 @@ export async function addGroupMembers(
     }
 
     const added: number[] = [];
-    const checkUser = db.prepare('SELECT uid FROM users WHERE uid = ?');
+    const checkUser = db.prepare('SELECT uid, role FROM users WHERE uid = ?');
     const insertMember = db.prepare(`
       INSERT OR IGNORE INTO room_members (room_id, uid, role, read_seq, joined_at)
       VALUES (?, ?, 'member', 0, ?)
     `);
 
     for (const targetUid of uniqueUids) {
-      if (!checkUser.get(targetUid)) continue;
+      const target = checkUser.get(targetUid) as { uid: number; role: string } | undefined;
+      if (!target) continue;
+      if (
+        isBotAccount(target) &&
+        !isAdminCaller(requesterUid, requesterRole) &&
+        !hasAcceptedFriendship(db, requesterUid, targetUid)
+      ) {
+        throw new HttpError(403, '无权邀请未授权的私有机器人入群');
+      }
       const res = insertMember.run(roomId, targetUid, now);
       if (res.changes > 0) {
         added.push(targetUid);

@@ -19,7 +19,8 @@
     "create-bot": "tsx cli.ts create-bot",
     "update-bot": "tsx cli.ts update-bot",
     "delete-bot": "tsx cli.ts delete-bot",
-    "create-bot-token": "tsx cli.ts create-bot-token"
+    "create-bot-token": "tsx cli.ts create-bot-token",
+    "cleanup-bot-rooms": "tsx cli.ts cleanup-bot-rooms"
   },
   "dependencies": {
     "ws": "^8.18.0"

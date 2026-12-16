@@ -279,15 +279,26 @@ export class QingyuWsGateway {
     avatar_url: string;
     created_at: number;
   }): void {
-    // 推送给自己所有在线设备 + 与自己在同一会话的在线联系人
-    const peers = this.db
-      .prepare(`
-        SELECT DISTINCT rm2.uid
-        FROM room_members rm1
-        JOIN room_members rm2 ON rm1.room_id = rm2.room_id
-        WHERE rm1.uid = ?
-      `)
-      .all(user.uid) as Array<{ uid: number }>;
+    // Bot 资料变更仅推送给已添加该 Bot 为好友的 UID，严禁向全服或非好友广播；
+    // 普通用户资料变更推送给自己所有在线设备 + 同一会话的在线联系人。
+    const peers =
+      user.role === 'bot'
+        ? (this.db
+            .prepare(`
+              SELECT CASE WHEN requester_uid = ? THEN addressee_uid ELSE requester_uid END AS uid
+              FROM friendships
+              WHERE status = 'accepted'
+                AND (requester_uid = ? OR addressee_uid = ?)
+            `)
+            .all(user.uid, user.uid, user.uid) as Array<{ uid: number }>)
+        : (this.db
+            .prepare(`
+              SELECT DISTINCT rm2.uid
+              FROM room_members rm1
+              JOIN room_members rm2 ON rm1.room_id = rm2.room_id
+              WHERE rm1.uid = ?
+            `)
+            .all(user.uid) as Array<{ uid: number }>);
 
     const targetUids = new Set<number>([user.uid]);
     for (const row of peers) {

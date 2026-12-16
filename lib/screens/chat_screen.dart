@@ -160,6 +160,7 @@ class _ChatPaneState extends State<ChatPane> {
   Timer? _highlightTimer;
 
   List<ChatMessage> _messages = const <ChatMessage>[];
+  List<RoomMember> _groupMembers = const <RoomMember>[];
   Set<String> _hiddenMsgIds = <String>{};
   List<CustomSticker> _stickers = const <CustomSticker>[];
   List<String> _recentStickerIds = const <String>[];
@@ -174,6 +175,8 @@ class _ChatPaneState extends State<ChatPane> {
   int _unseen = 0;
   String? _loadError;
   String? _overrideTitle;
+  int? _mentionStart;
+  String _mentionQuery = '';
   ChatMessage? _replyTarget;
   int? _highlightedSeq;
   int _oldestSeq = 0;
@@ -202,9 +205,11 @@ class _ChatPaneState extends State<ChatPane> {
   @override
   void initState() {
     super.initState();
+    _inputController.addListener(_onInputChanged);
     _hydrateRoomSync();
     _initLocalCache();
     _loadMessages(silent: _messages.isNotEmpty, initial: true);
+    if (_isGroup) unawaited(_loadGroupMembers());
     _subscription = widget.backend.updates.listen((_) {
       _loadMessages(silent: true);
     });
@@ -276,21 +281,142 @@ class _ChatPaneState extends State<ChatPane> {
       _overrideTitle = null;
       _replyTarget = null;
       _highlightedSeq = null;
+      _mentionStart = null;
+      _mentionQuery = '';
+      _groupMembers = const <RoomMember>[];
       _unseen = 0;
       _atBottom = true;
       _hydrateRoomSync();
       unawaited(_initRoomDiskCache());
       _loadMessages(silent: _messages.isNotEmpty, initial: true);
+      if (_isGroup) unawaited(_loadGroupMembers());
     }
   }
 
   @override
   void dispose() {
+    _inputController.removeListener(_onInputChanged);
     _highlightTimer?.cancel();
     _subscription?.cancel();
     _outboxSub?.cancel();
     _inputController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadGroupMembers() async {
+    if (!_isGroup) return;
+    final roomId = widget.conversation.id;
+    try {
+      final list = await widget.backend.fetchRoomMembers(roomId);
+      if (!mounted || widget.conversation.id != roomId) return;
+      setState(() => _groupMembers = list);
+    } catch (_) {}
+  }
+
+  void _onInputChanged() {
+    if (!_isGroup) {
+      if (_mentionStart != null && mounted) {
+        setState(() {
+          _mentionStart = null;
+          _mentionQuery = '';
+        });
+      }
+      return;
+    }
+    final value = _inputController.value;
+    final text = value.text;
+    final offset = value.selection.baseOffset;
+    int? foundStart;
+    String foundQuery = '';
+    if (offset > 0 && offset <= text.length) {
+      for (int i = offset - 1; i >= 0; i--) {
+        final ch = text[i];
+        if (ch == ' ' || ch == '\n' || ch == '\t') break;
+        if (ch == '@') {
+          if (i == 0 ||
+              text[i - 1] == ' ' ||
+              text[i - 1] == '\n' ||
+              text[i - 1] == '\t') {
+            foundStart = i;
+            foundQuery = text.substring(i + 1, offset);
+          }
+          break;
+        }
+      }
+    }
+    if (foundStart != _mentionStart || foundQuery != _mentionQuery) {
+      if (foundStart != null && _groupMembers.isEmpty) {
+        unawaited(_loadGroupMembers());
+      }
+      if (mounted) {
+        setState(() {
+          _mentionStart = foundStart;
+          _mentionQuery = foundQuery;
+        });
+      }
+    }
+  }
+
+  List<RoomMember> get _mentionCandidates {
+    final q = _mentionQuery.trim().toLowerCase();
+    final filtered = _groupMembers.where((m) {
+      if (m.uid.toString() == _currentUid) return false;
+      if (q.isEmpty) return true;
+      return m.nickname.toLowerCase().contains(q) ||
+          m.uid.toString().contains(q);
+    }).toList();
+    filtered.sort((a, b) {
+      final aBot = a.userRole == 'bot' || a.uid >= 90001 ? 0 : 1;
+      final bBot = b.userRole == 'bot' || b.uid >= 90001 ? 0 : 1;
+      if (aBot != bBot) return aBot.compareTo(bBot);
+      return 0;
+    });
+    return filtered;
+  }
+
+  void _insertMention(RoomMember member) {
+    final start = _mentionStart;
+    final value = _inputController.value;
+    final text = value.text;
+    final end = value.selection.baseOffset.clamp(0, text.length);
+    final insert = '@${member.nickname} ';
+    final String nextText;
+    final int nextOffset;
+    if (start != null && start >= 0 && start <= end) {
+      nextText = text.replaceRange(start, end, insert);
+      nextOffset = start + insert.length;
+    } else {
+      nextText = '$text$insert';
+      nextOffset = nextText.length;
+    }
+    _inputController.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: nextOffset),
+    );
+    if (mounted) {
+      setState(() {
+        _mentionStart = null;
+        _mentionQuery = '';
+      });
+    }
+  }
+
+  void _appendMentionByName(String name) {
+    final clean = name.trim();
+    if (clean.isEmpty) return;
+    final value = _inputController.value;
+    final text = value.text;
+    final offset = value.selection.baseOffset >= 0 &&
+            value.selection.baseOffset <= text.length
+        ? value.selection.baseOffset
+        : text.length;
+    final prefix = offset > 0 && text[offset - 1] != ' ' ? ' ' : '';
+    final insert = '$prefix@$clean ';
+    final nextText = text.replaceRange(offset, offset, insert);
+    _inputController.value = TextEditingValue(
+      text: nextText,
+      selection: TextSelection.collapsed(offset: offset + insert.length),
+    );
   }
 
   /// 本地优先增量同步：有缓存时不转圈；无缓存首进时带超时兜底，失败可重试；绝不二次回弹。
@@ -1207,6 +1333,7 @@ class _ChatPaneState extends State<ChatPane> {
               ],
             ),
           ),
+          if (_isGroup && _mentionStart != null) _buildMentionPicker(context),
           if (_replyTarget != null) _buildReplyBar(context, _replyTarget!),
           SafeArea(
             top: false,
@@ -1285,7 +1412,13 @@ class _ChatPaneState extends State<ChatPane> {
                         ],
                       ),
                       Text(
-                        _isBotPeer ? 'DSH · 在线' : (_isGroup ? '群聊' : '私聊'),
+                        _isBotPeer
+                            ? 'DSH · 在线'
+                            : (_isGroup
+                                ? (_groupMembers.isNotEmpty
+                                    ? '群聊 · ${_groupMembers.length} 人'
+                                    : '群聊')
+                                : '私聊'),
                         style: TextStyle(
                           fontSize: 11,
                           color: Haiwu.textSecondary(context),
@@ -1360,6 +1493,133 @@ class _ChatPaneState extends State<ChatPane> {
             ],
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildMentionPicker(BuildContext context) {
+    final candidates = _mentionCandidates;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+      constraints: const BoxConstraints(maxHeight: 210),
+      decoration: BoxDecoration(
+        color: Haiwu.surface(context),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Haiwu.divider(context), width: 0.6),
+        boxShadow: Haiwu.capsuleShadow(context),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 8, 6, 4),
+            child: Row(
+              children: [
+                Text(
+                  '选择提醒的人',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: Haiwu.textSecondary(context),
+                  ),
+                ),
+                const Spacer(),
+                InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => setState(() {
+                    _mentionStart = null;
+                    _mentionQuery = '';
+                  }),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 16,
+                      color: Haiwu.textSecondary(context),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Container(height: 0.5, color: Haiwu.divider(context)),
+          if (candidates.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Text(
+                '没有匹配的群成员',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: Haiwu.textSecondary(context),
+                ),
+              ),
+            )
+          else
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                itemCount: candidates.length,
+                separatorBuilder: (_, _) => Padding(
+                  padding: const EdgeInsets.only(left: 54),
+                  child: Container(height: 0.5, color: Haiwu.divider(context)),
+                ),
+                itemBuilder: (_, idx) {
+                  final m = candidates[idx];
+                  final isBot = m.userRole == 'bot' || m.uid >= 90001;
+                  return InkWell(
+                    onTap: () => _insertMention(m),
+                    child: SizedBox(
+                      height: 46,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Row(
+                          children: [
+                            QingyuAvatar(
+                              imageUrl:
+                                  widget.backend.resolveMediaUrl(m.avatarUrl),
+                              size: 30,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      m.nickname,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        color: Haiwu.textPrimary(context),
+                                      ),
+                                    ),
+                                  ),
+                                  if (isBot) ...[
+                                    const SizedBox(width: 6),
+                                    const BotBadge(dense: true),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '${m.uid}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: Haiwu.textSecondary(context),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -1495,6 +1755,9 @@ class _ChatPaneState extends State<ChatPane> {
                 fallbackName: msg.senderName,
                 fallbackAvatar: msg.senderAvatarUrl,
               ),
+      onLongPress: (_isGroup && !mine)
+          ? () => _appendMentionByName(msg.senderName)
+          : null,
       child: QingyuAvatar(imageUrl: avatarUrl, size: 34),
     );
 

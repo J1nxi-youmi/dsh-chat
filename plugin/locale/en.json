@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Qingyu Bot Adapter",
-    "description": "Lightweight DSH bot adapter for Qingyu IM v2.3: connects to your self-hosted Qingyu server over WebSocket with whitelist session isolation, idempotent replies, and voice transcription support."
+    "title": "Qingyu IM Bridge",
+    "description": "Bidirectional DSH bridge for self-hosted Qingyu IM v2.3: includes a dedicated Settings -> Qingyu IM panel, per-room session binding, bidirectional images/stickers/emoji mapping, post-mention group listening window, token-saving reply gate with turn cancel, burst batching, watchdog, and dual-channel voice transcription."
   }
 }

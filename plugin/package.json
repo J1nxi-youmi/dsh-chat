@@ -1,12 +1,13 @@
 {
   "name": "dsh-plugin-chat",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
-  "description": "青屿（Qingyu IM v2.3）DSH Bot 接入插件：通过 WebSocket 接入自托管青屿服务端，将 DSH 化身 Bot 在私聊与群聊中对话。",
+  "description": "青屿（Qingyu IM v2.3）DSH 双向互通插件：支持多房间会话绑定、双向图文/贴纸/表情、群聊回复门槛停轮、被点名后接着听、连发攒批与独立 DSH 设置面板。",
   "type": "module",
   "main": "lib/index.js",
   "exports": {
     ".": "./lib/index.js",
+    "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
@@ -22,12 +23,22 @@
   ],
   "scripts": {
     "test:queue": "node test/session-queue.test.mjs",
-    "test:metadata": "node test/metadata.test.mjs"
+    "test:metadata": "node test/metadata.test.mjs",
+    "test:bridge": "node test/qingyu-bridge.test.mjs"
   },
   "license": "MIT",
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "slots"
+      ],
+      "external": [
+        "react"
+      ]
     }
   },
   "dependencies": {

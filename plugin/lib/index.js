@@ -1,21 +1,25 @@
 import z from '@deepseek-ai/schemastery';
+import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
 import { StarlitBridge } from './bridge/bridge.js';
 import { createBridgeServer } from './bridge/server.js';
+import { BridgeConfigStore } from './config-store.js';
 import { QingyuBotAdapter } from './qingyu-bot.js';
+import { registerQingyuWebRoutes } from './web-routes.js';
 
 /** Cordis 插件名。 */
 export const name = 'chat';
 
 /** 插件描述：DSH 插件列表里显示的那行字。 */
 export const description =
-  '青屿（Qingyu IM v2.3）DSH Bot 接入插件：通过 WebSocket 接入自托管青屿服务端，将 DSH 化身 Bot 在私聊与群聊中对话。';
+  '青屿（Qingyu IM v2.3）DSH 双向互通插件：支持多房间会话绑定、双向图文/贴纸/表情、群聊回复门槛停轮、被点名后接着听、连发攒批与独立 DSH 设置面板。';
 
-/** 依赖 DSH 的模型与会话注册表，用于内置桥驱动真实 DSH 会话。 */
+/** 依赖 DSH 的模型与会话注册表（其余 webServer / attachments / sessions 按需探测，兼容老宿主）。 */
 export const inject = ['llm', 'agents'];
 
-/** 插件配置表：DSH 的「插件 → 设置」页按此渲染。 */
+/** 插件配置表：DSH 的「插件 → 设置」页按此渲染（同时完整配置也在独立「设置 → 青屿 IM」面板中可视化管理）。 */
 export const Config = z.object({
   qingyuServerUrl: z
     .string()
@@ -28,7 +32,7 @@ export const Config = z.object({
   qingyuWhitelist: z
     .string()
     .default('10001')
-    .description('白名单 UID（逗号分隔，白名单按房间隔离上下文并享有完整权限）'),
+    .description('白名单 UID（逗号分隔，未绑定房间时白名单按房间隔离上下文并享有完整权限）'),
   qingyuGroupReplyMode: z
     .union([z.const('mention'), z.const('all')])
     .default('mention')
@@ -36,17 +40,17 @@ export const Config = z.object({
   mode: z
     .union([z.const('chat'), z.const('agent')])
     .default('chat')
-    .description('chat 仅走模型通道；agent 会开启真实 DSH 会话并支持工具调用'),
+    .description('未绑定房间回退内置桥时的模式：chat 走模型通道；agent 开启 DSH 会话'),
   persona: z
     .union([z.const('dsh'), z.const('starlit')])
     .default('dsh')
-    .description('agent 模式下的人设选择'),
-  tools: z.boolean().default(false).description('agent 模式下是否开放工具权限'),
+    .description('内置桥 agent 模式下的人设选择'),
+  tools: z.boolean().default(false).description('内置桥 agent 模式下是否开放工具权限'),
   sessionKey: z
     .union([z.const('fixed'), z.const('auto'), z.const('model')])
     .default('fixed')
     .description('内置桥会话复用策略'),
-  sessionId: z.string().default('').description('可选：绑定到指定的已有 DSH 会话 ID'),
+  sessionId: z.string().default('').description('可选：内置桥绑定到指定的已有 DSH 会话 ID'),
   bridgePort: z
     .natural()
     .min(1)
@@ -63,15 +67,24 @@ export const Config = z.object({
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..');
 
+function readPluginVersion() {
+  try {
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+    return String(pkg.version || '0.5.0');
+  } catch {
+    return '0.5.0';
+  }
+}
+
 /**
- * 精简后的 dsh-plugin-chat：不再承担独立聊天后端或网页端，
- * 仅作为青屿 IM v2.3 的轻量 DSH Bot 接入插件。
+ * 青屿 IM v2.3 全功能双向 DSH 插件入口。
  *
  * @param {any} ctx
  * @param {any} config
  */
 export async function apply(ctx, config = {}) {
   const logger = ctx.logger?.('chat');
+  const version = readPluginVersion();
 
   let baseUrl = String(config?.baseUrl ?? '').trim();
   let apiKey = String(config?.apiKey ?? '');
@@ -120,35 +133,39 @@ export async function apply(ctx, config = {}) {
     );
   }
 
-  /** @type {QingyuBotAdapter | null} */
-  let qingyuBot = null;
-  const qingyuServerUrl = String(
+  const seedServerUrl = String(
     config?.qingyuServerUrl ?? process.env.QINGYU_SERVER_URL ?? '',
   ).trim();
-  const qingyuBotToken = String(
+  const seedBotToken = String(
     config?.qingyuBotToken ?? process.env.QINGYU_BOT_TOKEN ?? '',
   ).trim();
 
-  if (qingyuServerUrl && qingyuBotToken) {
-    qingyuBot = new QingyuBotAdapter({
-      serverUrl: qingyuServerUrl,
-      botToken: qingyuBotToken,
-      bridgeBaseUrl: baseUrl,
-      bridgeApiKey: apiKey,
+  const configStore = new BridgeConfigStore({
+    seed: {
+      // 若通过 cordis.patch.yml 或环境变量直接配好了地址与 Token，默认自动开启连接兼容旧用法
+      enabled: Boolean(seedServerUrl && seedBotToken),
+      serverUrl: seedServerUrl,
+      botToken: seedBotToken,
       whitelist: config?.qingyuWhitelist ?? '10001',
       groupReplyMode: config?.qingyuGroupReplyMode === 'all' ? 'all' : 'mention',
-      logger,
-    });
-    qingyuBot.start();
-  } else {
-    logger?.warn?.(
-      '[qingyu-bot] 尚未配置 qingyuServerUrl 或 qingyuBotToken，请在插件设置中填写青屿服务器地址与 Bot Token。',
-    );
-  }
+    },
+  });
+
+  const qingyuBot = new QingyuBotAdapter({
+    ctx,
+    configStore,
+    bridgeBaseUrl: baseUrl,
+    bridgeApiKey: apiKey,
+    version,
+    logger,
+  });
+
+  registerQingyuWebRoutes(ctx, qingyuBot);
+  qingyuBot.start();
 
   ctx.effect(() => () => {
     try {
-      qingyuBot?.stop();
+      qingyuBot.stop();
     } catch {
       /* ignore */
     }

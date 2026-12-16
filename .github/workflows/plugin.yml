@@ -36,6 +36,10 @@ jobs:
         working-directory: plugin
         run: node test/metadata.test.mjs
 
+      - name: 青屿双向桥接全功能测试
+        working-directory: plugin
+        run: node test/qingyu-bridge.test.mjs
+
   package:
     needs: test
     runs-on: ubuntu-latest

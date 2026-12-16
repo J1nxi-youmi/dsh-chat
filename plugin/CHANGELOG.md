@@ -4,6 +4,14 @@
 和 App 的构建号互不影响：改 `plugin/**` 只会触发 `.github/workflows/plugin.yml`，
 出一个 `plugin-v<版本>` 的 Release，不会重新构建 App，也不会动 App 的版本号。
 
+## v0.5.0（2026-12-16）
+
+- **全面升级为全功能双向青屿互通插件（完整移植 `dsh-qq-link` 互动机制并原生对接青屿 v2.3）**：
+  - **独立 DSH 设置面板（`lib/client.js`）**：在 DSH 设置侧栏新增「青屿 IM」（总览 / 绑定 / 消息与媒体 / 群聊与门槛 / 日志），配置持久化到 `~/.dsh/qingyu-bridge-config.json`，重装升级插件不丢配置
+  - **多房间 ↔ DSH 已有会话绑定 + 真正双向互通**：通过 `ctx.on('session/event')` 监听 `turn/end` 将 DSH 轮次输出自动发回对应青屿房间，支持总开关、试运行模式、唤醒尾巴、一键测试发送与 `/dsh-qingyu-bridge/*` 鉴权控制接口
+  - **双向图文、原图落盘、Markdown 贴纸与表情映射**：青屿收图原图落盘 `~/.dsh/qingyu-bridge-inbox/`（保 GIF 动图）并经 `attachments.admitPromptContent` 喂给多模态模型；AI 回复中的图片、`![贴纸](path)` 与 `[表情: 名称]` 自动上传 `/api/media` 发回青屿
+  - **群聊智能交互**：新增「被点名后接着听几句」按群独立窗口、群聊回复门槛工具 `qingyu_reply_gate`（判定不接时下一 tick 调 `agent.cancel` 真停轮省 Token）、连发攒批合并、运行中排队补投、卡死看门狗与本地 ASR 语音转写兜底
+
 ## v0.4.0（2026-12-02）
 
 - **彻底精简为纯青屿 v2.3 DSH Bot 接入插件**：

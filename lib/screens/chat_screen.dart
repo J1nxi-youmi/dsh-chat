@@ -133,19 +133,31 @@ class ChatPane extends StatefulWidget {
   final Conversation conversation;
   final bool showBackButton;
 
+  static void clearOutboxCache() {
+    _ChatPaneState._globalOutbox.clear();
+  }
+
   @override
   State<ChatPane> createState() => _ChatPaneState();
 }
 
 class _ChatPaneState extends State<ChatPane> {
+  static const int _maxImageBytes = 10 * 1024 * 1024;
+  static const int _maxFileBytes = 192 * 1024 * 1024;
+
+  static final Map<String, List<_OutboxMessage>> _globalOutbox =
+      <String, List<_OutboxMessage>>{};
+  static final StreamController<String> _outboxChanges =
+      StreamController<String>.broadcast();
+
   final TextEditingController _inputController = TextEditingController();
   final ChatScrollController _scrollController = ChatScrollController();
 
   StreamSubscription<void>? _subscription;
+  StreamSubscription<String>? _outboxSub;
   Timer? _highlightTimer;
 
   List<ChatMessage> _messages = const <ChatMessage>[];
-  final List<_OutboxMessage> _outbox = <_OutboxMessage>[];
   Set<String> _hiddenMsgIds = <String>{};
   List<CustomSticker> _stickers = const <CustomSticker>[];
   List<String> _recentStickerIds = const <String>[];
@@ -170,6 +182,12 @@ class _ChatPaneState extends State<ChatPane> {
       widget.backend.currentProfile?.uid ??
       '';
 
+  String get _roomKey =>
+      '${widget.backend.serverInfo.host.toLowerCase()}|$_currentUid|${widget.conversation.id}';
+
+  List<_OutboxMessage> get _outbox =>
+      _globalOutbox.putIfAbsent(_roomKey, () => <_OutboxMessage>[]);
+
   bool get _isGroup =>
       widget.conversation.type == ConversationType.group;
 
@@ -186,6 +204,17 @@ class _ChatPaneState extends State<ChatPane> {
     _loadMessages(silent: _messages.isNotEmpty, initial: true);
     _subscription = widget.backend.updates.listen((_) {
       _loadMessages(silent: true);
+    });
+    _outboxSub = _outboxChanges.stream.listen((changedKey) {
+      if (!mounted || changedKey != _roomKey) return;
+      final mem = _cache.getMemoryMessages(_currentUid, widget.conversation.id);
+      setState(() {
+        if (mem != null && mem.isNotEmpty) {
+          _messages = mem;
+          _oldestSeq = mem.first.seq;
+          _hasMore = mem.first.seq > 1;
+        }
+      });
     });
   }
 
@@ -243,7 +272,6 @@ class _ChatPaneState extends State<ChatPane> {
     if (oldWidget.conversation.id != widget.conversation.id) {
       _replyTarget = null;
       _highlightedSeq = null;
-      _outbox.clear();
       _unseen = 0;
       _atBottom = true;
       _hydrateRoomSync();
@@ -256,6 +284,7 @@ class _ChatPaneState extends State<ChatPane> {
   void dispose() {
     _highlightTimer?.cancel();
     _subscription?.cancel();
+    _outboxSub?.cancel();
     _inputController.dispose();
     super.dispose();
   }
@@ -425,7 +454,11 @@ class _ChatPaneState extends State<ChatPane> {
   }
 
   Future<void> _deliverOutboxItem(_OutboxMessage item) async {
+    final backend = widget.backend;
+    final cache = _cache;
+    final uid = _currentUid;
     final roomId = widget.conversation.id;
+    final roomKey = _roomKey;
     try {
       List<MessageAttachment> uploaded =
           List<MessageAttachment>.of(item.uploadedAttachments);
@@ -435,7 +468,7 @@ class _ChatPaneState extends State<ChatPane> {
         if (bytes.isEmpty) {
           throw Exception('录音为空，没发出去');
         }
-        final att = await widget.backend.uploadMedia(
+        final att = await backend.uploadMedia(
           bytes: bytes,
           filename: 'voice_${DateTime.now().millisecondsSinceEpoch}.m4a',
           kind: 'voice',
@@ -449,7 +482,7 @@ class _ChatPaneState extends State<ChatPane> {
         for (final p in item.pendingAttachments) {
           var mediaId = p.uploadedMediaId;
           if (mediaId == null) {
-            final att = await widget.backend.uploadMedia(
+            final att = await backend.uploadMedia(
               bytes: p.bytes,
               filename: p.name,
               kind: p.kind,
@@ -469,31 +502,32 @@ class _ChatPaneState extends State<ChatPane> {
         item.uploadedAttachments = uploaded;
       }
 
-      final sent = await widget.backend.sendMessage(
+      final sent = await backend.sendMessage(
         conversationId: roomId,
         content: item.text,
         attachments: uploaded,
       );
-      if (!mounted || widget.conversation.id != roomId) return;
 
+      // 即使中途退出聊天页，也要完成全局发件箱移除与缓存落盘，确保再进来不丢消息。
+      _globalOutbox[roomKey]?.removeWhere((o) => o.localId == item.localId);
+      final base = cache.getMemoryMessages(uid, roomId) ??
+          (mounted && widget.conversation.id == roomId
+              ? _messages
+              : const <ChatMessage>[]);
       final mergedMap = <String, ChatMessage>{
-        for (final m in _messages) m.id: m,
+        for (final m in base) m.id: m,
         sent.id: sent,
       };
       final merged = mergedMap.values.toList()
         ..sort((a, b) => a.seq.compareTo(b.seq));
-
-      // 原地替换为正式消息并去重，严禁再次触发 scrollToBottom 导致二次回弹。
-      setState(() {
-        _outbox.removeWhere((o) => o.localId == item.localId);
-        _messages = merged;
-        _oldestSeq = merged.isEmpty ? 0 : merged.first.seq;
-      });
-      unawaited(_cache.saveCachedMessages(_currentUid, roomId, merged));
+      unawaited(cache.saveCachedMessages(uid, roomId, merged));
+      _outboxChanges.add(roomKey);
     } catch (e) {
-      if (!mounted || widget.conversation.id != roomId) return;
-      setState(() => item.status = _OutboxStatus.failed);
-      _toast(e.toString().replaceFirst('Exception: ', ''));
+      item.status = _OutboxStatus.failed;
+      _outboxChanges.add(roomKey);
+      if (mounted && widget.conversation.id == roomId) {
+        _toast(e.toString().replaceFirst('Exception: ', ''));
+      }
     }
   }
 
@@ -537,6 +571,13 @@ class _ChatPaneState extends State<ChatPane> {
           lower.endsWith('.jpeg') ||
           lower.endsWith('.webp') ||
           lower.endsWith('.gif');
+      final limit = isImage ? _maxImageBytes : _maxFileBytes;
+      if (bytes.length > limit) {
+        _toast(
+          '${f.name} 超过大小限制（最大 ${isImage ? 10 : 192}MB）',
+        );
+        continue;
+      }
       final contentType = lower.endsWith('.png')
           ? 'image/png'
           : lower.endsWith('.webp')
@@ -1809,7 +1850,7 @@ class _ChatPaneState extends State<ChatPane> {
       return FileMessageCard(
         name: att.name ?? '附件',
         size: att.size,
-        progress: outbox.status == _OutboxStatus.sending ? 0.5 : null,
+        progress: outbox.status == _OutboxStatus.sending ? -1 : null,
       );
     }
     final url = widget.backend.resolveProtectedMediaUrl(att.id);

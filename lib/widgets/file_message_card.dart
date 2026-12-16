@@ -81,7 +81,7 @@ class FileMessageCard extends StatelessWidget {
   final int? size;
   final VoidCallback? onTap;
 
-  /// 0–1：上传/下载进度；null 表示已完成（显示满条）。
+  /// 0–1：上传/下载进度；负数表示不确定进度动画；null 表示已完成（显示满条）。
   final double? progress;
   final Widget? trailing;
 
@@ -89,6 +89,7 @@ class FileMessageCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final type = _fileTypeOf(name);
     final done = progress == null || progress! >= 1;
+    final indeterminate = progress != null && progress! < 0;
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: onTap,
@@ -165,7 +166,7 @@ class FileMessageCard extends StatelessWidget {
               child: done
                   ? Container(color: Haiwu.brand.withValues(alpha: 0.85))
                   : LinearProgressIndicator(
-                      value: progress,
+                      value: indeterminate ? null : progress,
                       minHeight: 3,
                       backgroundColor: Haiwu.surfaceAlt(context),
                       valueColor:

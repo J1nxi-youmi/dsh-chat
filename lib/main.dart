@@ -7,6 +7,7 @@ import 'package:window_manager/window_manager.dart';
 import 'backend/http_qingyu_backend.dart';
 import 'backend/qingyu_backend.dart';
 import 'models/models.dart';
+import 'screens/chat_screen.dart';
 import 'screens/handshake_screen.dart';
 import 'screens/home_shell.dart';
 import 'screens/login_screen.dart';
@@ -138,6 +139,7 @@ class _QingyuRootShellState extends State<_QingyuRootShell> {
 
   void _handleSwitchServer() {
     HostLocalCache.clearMemoryCache();
+    ChatPane.clearOutboxCache();
     setState(() {
       _replaceBackend(null);
       _loginNotice = null;
@@ -150,6 +152,7 @@ class _QingyuRootShellState extends State<_QingyuRootShell> {
     if (backend == null) return;
     await backend.logout();
     HostLocalCache.clearMemoryCache();
+    ChatPane.clearOutboxCache();
     await widget.storage.clearAuth(backend.serverInfo.host);
     if (!mounted) return;
     setState(() {
@@ -162,6 +165,7 @@ class _QingyuRootShellState extends State<_QingyuRootShell> {
     final backend = _backend;
     if (backend == null) return;
     HostLocalCache.clearMemoryCache();
+    ChatPane.clearOutboxCache();
     await widget.storage.clearAuth(backend.serverInfo.host);
     if (!mounted) return;
     setState(() {

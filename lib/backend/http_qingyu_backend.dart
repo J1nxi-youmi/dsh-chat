@@ -737,9 +737,11 @@ class HttpQingyuBackend implements QingyuBackend {
     final headers = _headers(contentType: contentType)
       ..['X-Filename'] = Uri.encodeComponent(filename);
 
+    final timeoutSeconds =
+        (60 + (bytes.length ~/ (256 * 1024))).clamp(60, 600);
     final resp = await _client
         .post(uri, headers: headers, body: bytes)
-        .timeout(const Duration(seconds: 30));
+        .timeout(Duration(seconds: timeoutSeconds));
 
     if (resp.statusCode != 200 && resp.statusCode != 201) {
       throw Exception(_extractError(resp, '上传附件失败'));

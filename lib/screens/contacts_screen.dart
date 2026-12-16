@@ -398,20 +398,54 @@ class _ContactsViewState extends State<ContactsView> {
               ),
               const Spacer(),
               IconButton(
-                tooltip: '加好友',
-                onPressed: () async {
-                  await openAddFriendDialog(context, widget.backend);
-                  await _loadFriends();
-                  await widget.onRefreshNeeded();
-                },
+                tooltip: '添加好友或新建群聊',
+                onPressed: _openCreateMenu,
                 icon: Icon(
-                  Icons.person_add_alt_1_rounded,
-                  size: 21,
+                  Icons.add_rounded,
+                  size: 24,
                   color: Haiwu.textSecondary(context),
                 ),
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openCreateMenu() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.person_add_alt_1_rounded),
+              title: const Text('搜索 UID 加好友'),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                await openAddFriendDialog(context, widget.backend);
+                await _loadFriends();
+                await widget.onRefreshNeeded();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.group_add_outlined),
+              title: const Text('新建群聊'),
+              onTap: () async {
+                Navigator.of(ctx).pop();
+                final roomId =
+                    await openCreateGroupFlow(context, widget.backend);
+                if (roomId != null && roomId.isNotEmpty) {
+                  await widget.onRefreshNeeded();
+                  await widget.onOpenRoom(roomId);
+                }
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
         ),
       ),
     );
@@ -425,42 +459,12 @@ class _ContactsViewState extends State<ContactsView> {
         color: Haiwu.surface(context),
         borderRadius: BorderRadius.circular(16),
       ),
-      child: Column(
-        children: [
-          _quickRow(
-            context,
-            icon: Icons.person_search_outlined,
-            title: '搜索 UID 加好友',
-            badge: 0,
-            onTap: () async {
-              await openAddFriendDialog(context, widget.backend);
-              await _loadFriends();
-              await widget.onRefreshNeeded();
-            },
-          ),
-          Container(height: 0.5, color: Haiwu.divider(context)),
-          _quickRow(
-            context,
-            icon: Icons.group_add_outlined,
-            title: '新建群聊',
-            badge: 0,
-            onTap: () async {
-              final roomId = await openCreateGroupFlow(context, widget.backend);
-              if (roomId != null && roomId.isNotEmpty) {
-                await widget.onRefreshNeeded();
-                await widget.onOpenRoom(roomId);
-              }
-            },
-          ),
-          Container(height: 0.5, color: Haiwu.divider(context)),
-          _quickRow(
-            context,
-            icon: Icons.person_add_alt_rounded,
-            title: '新的朋友',
-            badge: pending,
-            onTap: _openFriendRequests,
-          ),
-        ],
+      child: _quickRow(
+        context,
+        icon: Icons.person_add_alt_rounded,
+        title: '新的朋友',
+        badge: pending,
+        onTap: _openFriendRequests,
       ),
     );
   }
@@ -580,15 +584,19 @@ class _ContactsViewState extends State<ContactsView> {
       }
     } else if (_tab == 1) {
       final groups = _groups;
-      children.add(_newGroupRow(context));
+      if (groups.isEmpty) {
+        return ListView(
+          children: const [
+            SizedBox(height: 120),
+            EmptyHint(
+              icon: Icons.groups_outlined,
+              text: '还没有群聊，点右上角 + 新建群聊',
+            ),
+          ],
+        );
+      }
       for (final g in groups) {
         children.add(_groupRow(context, g));
-      }
-      if (groups.isEmpty) {
-        children.add(const Padding(
-          padding: EdgeInsets.only(top: 60),
-          child: EmptyHint(icon: Icons.groups_outlined, text: '还没有群聊'),
-        ));
       }
     } else {
       final bots = _botFriends;
@@ -658,52 +666,6 @@ class _ContactsViewState extends State<ContactsView> {
                 const BotBadge(dense: true),
               ],
               const Spacer(),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _newGroupRow(BuildContext context) {
-    return InkWell(
-      onTap: () async {
-        final roomId = await openCreateGroupFlow(context, widget.backend);
-        if (roomId != null && roomId.isNotEmpty) {
-          await widget.onRefreshNeeded();
-          await widget.onOpenRoom(roomId);
-        }
-      },
-      child: SizedBox(
-        height: 52,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Row(
-            children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                  color: Haiwu.brand.withValues(alpha: 0.10),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Icon(Icons.group_add_outlined,
-                    size: 20, color: Haiwu.accent(context)),
-              ),
-              const SizedBox(width: 12),
-              Text(
-                '新建群聊',
-                style: TextStyle(
-                  fontSize: 15,
-                  color: Haiwu.textPrimary(context),
-                ),
-              ),
-              const Spacer(),
-              Icon(
-                Icons.chevron_right_rounded,
-                size: 18,
-                color: Haiwu.textSecondary(context),
-              ),
             ],
           ),
         ),

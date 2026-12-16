@@ -328,7 +328,7 @@ class _HomeShellState extends State<HomeShell> {
       children: [
         _buildHeader(context),
         Padding(
-          padding: const EdgeInsets.fromLTRB(14, 2, 14, 10),
+          padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
           child: QingyuSearchField(
             controller: _roomSearchController,
             hintText: '搜索会话或联系人',
@@ -530,12 +530,12 @@ class _HomeShellState extends State<HomeShell> {
       );
     }
 
-    return Container(
-      color: Haiwu.surface(context),
-      child: RefreshIndicator(
+    final isDesktop = MediaQuery.sizeOf(context).width >= 760;
+    if (isDesktop) {
+      return RefreshIndicator(
         onRefresh: _loadConversations,
         child: ListView.separated(
-          padding: const EdgeInsets.only(bottom: 100),
+          padding: const EdgeInsets.only(bottom: 24),
           itemCount: visible.length,
           separatorBuilder: (_, _) => Padding(
             padding: const EdgeInsets.only(left: 76),
@@ -544,6 +544,38 @@ class _HomeShellState extends State<HomeShell> {
           itemBuilder: (context, index) =>
               _conversationRow(context, visible[index], index == 0),
         ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _loadConversations,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 110),
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              color: Haiwu.surface(context),
+              borderRadius: BorderRadius.circular(16),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              children: [
+                for (var i = 0; i < visible.length; i++) ...[
+                  if (i > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 74),
+                      child: Container(
+                        height: 0.5,
+                        color: Haiwu.divider(context),
+                      ),
+                    ),
+                  _conversationRow(context, visible[i], i == 0),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

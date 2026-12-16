@@ -25,7 +25,7 @@ import {
   readRawBody,
 } from './http-utils.js';
 
-const MAX_AVATAR_BYTES = 2 * 1024 * 1024; // 2MB
+const MAX_AVATAR_BYTES = 10 * 1024 * 1024; // 10MB
 
 export interface AuthContext {
   uid: number;
@@ -336,7 +336,7 @@ export async function handleUploadAvatar(
     throw new HttpError(400, '头像文件内容为空');
   }
   if (extracted.bytes.length > MAX_AVATAR_BYTES) {
-    throw new HttpError(413, '头像图片不能超过 2MB');
+    throw new HttpError(413, '头像图片不能超过 10MB');
   }
 
   const detected = detectImageType(extracted.bytes);

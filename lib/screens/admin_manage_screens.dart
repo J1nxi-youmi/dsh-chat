@@ -412,8 +412,8 @@ class _BotsManageScreenState extends State<BotsManageScreen> {
     final path = picked.path;
     if (path == null || path.isEmpty) return;
     final bytes = await File(path).readAsBytes();
-    if (bytes.isEmpty || bytes.length > 2 * 1024 * 1024) {
-      _toast('头像不能为空且不超过 2MB');
+    if (bytes.isEmpty || bytes.length > 10 * 1024 * 1024) {
+      _toast('头像不能为空且不超过 10MB');
       return;
     }
     final lower = picked.name.toLowerCase();

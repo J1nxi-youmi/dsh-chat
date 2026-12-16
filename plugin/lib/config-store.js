@@ -12,6 +12,7 @@ export const DEFAULT_BRIDGE_CONFIG = Object.freeze({
   serverUrl: '',
   botToken: '',
   whitelist: '10001',
+  nonWhitelistTools: 'web_search,web_fetch',
   groupReplyMode: 'mention', // 'mention' | 'all'
   bindings: [], // [{ roomId, type: 'dm'|'group', sessionId, enabled, gate, sendEnabled, receiveEnabled, note }]
   syncAllTurns: false,
@@ -57,6 +58,7 @@ export function normalizeBinding(raw) {
     sessionId,
     enabled: asBool(raw.enabled, true),
     gate: type === 'group' ? asBool(raw.gate, false) : false,
+    allowNonWhitelist: asBool(raw.allowNonWhitelist, false),
     sendEnabled: asBool(raw.sendEnabled, true),
     receiveEnabled: asBool(raw.receiveEnabled, true),
     note: String(raw.note ?? '').trim().slice(0, 64),
@@ -99,6 +101,9 @@ export function normalizeBridgeConfig(raw = {}, seed = {}) {
     whitelist: Array.isArray(src.whitelist)
       ? src.whitelist.join(',')
       : String(src.whitelist ?? '10001').trim(),
+    nonWhitelistTools: Array.isArray(src.nonWhitelistTools)
+      ? src.nonWhitelistTools.join(',')
+      : String(src.nonWhitelistTools ?? 'web_search,web_fetch').trim(),
     groupReplyMode: src.groupReplyMode === 'all' ? 'all' : 'mention',
     bindings,
     syncAllTurns: asBool(src.syncAllTurns, false),

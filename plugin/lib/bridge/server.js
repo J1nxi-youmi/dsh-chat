@@ -173,9 +173,27 @@ export function createBridgeServer({ bridge, config, logger }) {
         return;
       }
       try {
+        const headerSessionKey =
+          typeof req.headers['x-qingyu-session-key'] === 'string'
+            ? req.headers['x-qingyu-session-key'].trim()
+            : '';
+        const headerTrusted =
+          typeof req.headers['x-qingyu-trusted'] === 'string'
+            ? req.headers['x-qingyu-trusted'].trim()
+            : '';
+        const headerAllowedTools =
+          typeof req.headers['x-qingyu-allowed-tools'] === 'string'
+            ? req.headers['x-qingyu-allowed-tools']
+                .split(/[,，\s]+/)
+                .map((s) => s.trim())
+                .filter(Boolean)
+            : null;
         const { text, sessionId } = await bridge.reply({
           messages: body.messages,
           model: typeof body.model === 'string' ? body.model : '',
+          sessionKey: headerSessionKey || undefined,
+          trusted: headerTrusted === '' ? undefined : headerTrusted === '1',
+          allowedTools: headerAllowedTools,
         });
         const id = `chatcmpl-${Date.now().toString(36)}`;
         const model = typeof body.model === 'string' && body.model ? body.model : 'dsh';

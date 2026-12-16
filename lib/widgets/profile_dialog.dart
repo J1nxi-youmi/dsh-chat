@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import '../backend/qingyu_backend.dart';
 import 'user_avatar.dart';
 
-/// 个人资料编辑弹窗：修改昵称与上传自定义头像（单张 ≤ 2MB，支持 jpg/png/webp）。
+/// 个人资料编辑弹窗：修改昵称与上传自定义头像（单张 ≤ 10MB，支持 jpg/png/webp）。
 class ProfileDialog extends StatefulWidget {
   const ProfileDialog({
     super.key,
@@ -21,7 +21,7 @@ class ProfileDialog extends StatefulWidget {
 }
 
 class _ProfileDialogState extends State<ProfileDialog> {
-  static const int _maxAvatarBytes = 2 * 1024 * 1024;
+  static const int _maxAvatarBytes = 10 * 1024 * 1024;
 
   late final TextEditingController _nicknameController;
   Uint8List? _pendingAvatarBytes;
@@ -103,7 +103,7 @@ class _ProfileDialogState extends State<ProfileDialog> {
 
       if (bytes.length > _maxAvatarBytes) {
         if (!mounted) return;
-        setState(() => _errorText = '头像图片不能超过 2MB');
+        setState(() => _errorText = '头像图片不能超过 10MB');
         return;
       }
 
@@ -223,7 +223,7 @@ class _ProfileDialogState extends State<ProfileDialog> {
             ),
             const SizedBox(height: 8),
             Text(
-              '点击头像更换图片（支持 jpg / png / webp，≤ 2MB）',
+              '点击头像更换图片（支持 jpg / png / webp，≤ 10MB）',
               textAlign: TextAlign.center,
               style: theme.textTheme.labelSmall?.copyWith(
                 color: colors.onSurfaceVariant,

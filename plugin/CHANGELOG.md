@@ -4,6 +4,12 @@
 和 App 的构建号互不影响：改 `plugin/**` 只会触发 `.github/workflows/plugin.yml`，
 出一个 `plugin-v<版本>` 的 Release，不会重新构建 App，也不会动 App 的版本号。
 
+## v0.5.1（2026-12-16）
+
+- **内置非白名单工具白名单防线与 `agent-id` 直连会话（不再需要手动打本地补丁）**：
+  - 新增配置项 `nonWhitelistTools`（默认 `web_search,web_fetch`），非白名单好友（如 `10003`）绝不会进入主人的全权限绑定会话，自动隔离到受限工具会话，内置桥 `StarlitBridge` 强制 `restrict({ deny })` 仅保留白名单内的只读工具
+  - 房间绑定同时支持 `sessionId` 与 `agent-id` 直连（设置页绑定输入框可直接选会话或手填 `agent-id`），且出站双向同步与群回复门槛自动对齐真实会话 ID
+
 ## v0.5.0（2026-12-16）
 
 - **全面升级为全功能双向青屿互通插件（完整移植 `dsh-qq-link` 互动机制并原生对接青屿 v2.3）**：

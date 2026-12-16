@@ -295,7 +295,17 @@ window.__ModuleLoader__.load({
               value: draft.whitelist || '',
               onChange: (e) => patch('whitelist', e.target.value),
             }),
-            '逗号分隔；未显式绑定会话时，白名单按房间隔离并享有完整工具权限。',
+            '逗号分隔；白名单用户可直连绑定会话并享有完整工具权限。',
+          ),
+          fieldRow(
+            '非白名单只读工具白名单',
+            h('input', {
+              style: S.input,
+              placeholder: 'web_search,web_fetch',
+              value: draft.nonWhitelistTools ?? 'web_search,web_fetch',
+              onChange: (e) => patch('nonWhitelistTools', e.target.value),
+            }),
+            '非白名单好友（如 10003）绝不进入主人的全权限绑定会话，且工具被严格限制在此列表内（留空 = 禁用全部工具）。',
           ),
         ),
         h(
@@ -373,7 +383,7 @@ window.__ModuleLoader__.load({
           'div',
           { style: S.bindGrid },
           h('div', { style: S.dim }, '青屿房间 ID'),
-          h('div', { style: S.dim }, '目标 DSH 会话'),
+          h('div', { style: S.dim }, '目标 DSH 会话 / agent-id'),
           h('div', { style: S.dim }, '收消息'),
           h('div', { style: S.dim }, '发消息'),
           h('div', { style: S.dim }, '群门槛'),
@@ -392,21 +402,13 @@ window.__ModuleLoader__.load({
                   value: b.roomId || '',
                   onChange: (e) => updateBinding(idx, 'roomId', e.target.value),
                 }),
-                h(
-                  'select',
-                  {
-                    style: S.input,
-                    value: b.sessionId || '',
-                    onChange: (e) => updateBinding(idx, 'sessionId', e.target.value),
-                  },
-                  h('option', { value: '' }, '（选择活着的 DSH 会话）'),
-                  ...sessions.map((s) =>
-                    h('option', { key: s.id, value: s.id }, `${s.title} (${s.id.slice(0, 12)})`),
-                  ),
-                  b.sessionId && !sessions.some((s) => s.id === b.sessionId)
-                    ? h('option', { value: b.sessionId }, `离线会话 (${b.sessionId})`)
-                    : null,
-                ),
+                h('input', {
+                  style: S.input,
+                  list: 'qy-sessions-datalist',
+                  placeholder: '选择会话或直接填 sessionId / agent-id',
+                  value: b.sessionId || '',
+                  onChange: (e) => updateBinding(idx, 'sessionId', e.target.value),
+                }),
                 h('input', {
                   type: 'checkbox',
                   checked: Boolean(b.receiveEnabled),
@@ -433,6 +435,16 @@ window.__ModuleLoader__.load({
           ...rooms.map((r) =>
             h('option', { key: r.id, value: r.id }, r.title || r.id),
           ),
+        ),
+        h(
+          'datalist',
+          { id: 'qy-sessions-datalist' },
+          ...sessions.flatMap((s) => [
+            h('option', { key: s.id, value: s.id }, `${s.title} (session)`),
+            ...(s.agentId
+              ? [h('option', { key: 'ag_' + s.agentId, value: s.agentId }, `${s.title} (agent-id)`)]
+              : []),
+          ]),
         ),
         h('div', { style: { marginTop: 8 } }, btn('+ 新增绑定', addBinding, false, false)),
       );

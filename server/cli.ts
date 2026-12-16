@@ -61,8 +61,8 @@ function installAvatarFile(uid: number, avatarFilePath: string): string {
     throw new Error(`头像文件不存在：${resolved}`);
   }
   const bytes = fs.readFileSync(resolved);
-  if (bytes.length === 0 || bytes.length > 2 * 1024 * 1024) {
-    throw new Error('头像文件不能为空且大小不能超过 2MB');
+  if (bytes.length === 0 || bytes.length > 10 * 1024 * 1024) {
+    throw new Error('头像文件不能为空且大小不能超过 10MB');
   }
   const detected = detectImageType(bytes);
   if (!detected) {

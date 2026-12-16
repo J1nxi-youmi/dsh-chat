@@ -208,29 +208,43 @@ export class StarlitBridge {
       reasoningEffort: this.config.agentReasoningEffort ?? 'low',
     };
   }
-  /** 默认不给工具：这是聊天，不想让一句「帮我看看磁盘」就动起手来。 */
-  async setupAgent(agentCtx, agent, tools = this.config.tools) {
-    if (tools) {
-      // 要工具就得套预设：插件作用域自己只能看到很少几个全局工具，
-      // web_fetch / shell / 文件这些是预设挂进来的。
+  /**
+   * 权限控制：
+   * - tools=true 且无 allowedTools：白名单完整工具（套用预设）；
+   * - allowedTools 为数组（非白名单只读工具白名单，如 ['web_search', 'web_fetch']）：
+   *   先套预设，再把不在 allowedTools 里的可限制工具全部 deny；
+   * - tools=false 且无 allowedTools：禁用全部可限制工具。
+   */
+  async setupAgent(agentCtx, agent, tools = this.config.tools, allowedTools = null) {
+    const hasAllowList = Array.isArray(allowedTools);
+    if (tools || (hasAllowList && allowedTools.length > 0)) {
       const presets = this.ctx.get?.('agentPresets');
       if (presets?.mount) {
         try {
           const resolved = await presets.resolve(this.config.agentPreset ?? 'standard');
           await presets.mount(agentCtx, resolved.id);
           this.logger?.info?.(`会话套用预设 ${resolved.id}`);
-          return;
         } catch (error) {
           this.logger?.warn?.(`套用预设失败：${error?.message ?? error}`);
         }
       }
-      return;
+      if (!hasAllowList) return;
     }
+
     try {
       const names = [...(agentCtx.tools?.view?.(agent)?.restrictableNames ?? [])];
-      if (names.length > 0) agentCtx.tools.restrict({ deny: names });
+      if (hasAllowList) {
+        const allowSet = new Set(allowedTools.map((n) => String(n).trim()).filter(Boolean));
+        const deny = names.filter((n) => !allowSet.has(n));
+        if (deny.length > 0) agentCtx.tools.restrict({ deny });
+        this.logger?.info?.(
+          `受限会话工具白名单生效：允许 [${[...allowSet].join(', ')}]，禁用 ${deny.length} 项工具`,
+        );
+      } else if (names.length > 0) {
+        agentCtx.tools.restrict({ deny: names });
+      }
     } catch (error) {
-      this.logger?.warn?.(`限制工具失败，这台会话会带工具：${error?.message ?? error}`);
+      this.logger?.warn?.(`限制工具失败：${error?.message ?? error}`);
     }
   }
 
@@ -260,7 +274,7 @@ export class StarlitBridge {
   }
 
   /** 找到或建起这条会话键对应的 agent。 */
-  async ensureAgent(key = 'fixed', tools = this.config.tools, sectionText = '') {
+  async ensureAgent(key = 'fixed', tools = this.config.tools, sectionText = '', allowedTools = null) {
     const id = await this.sessionIdFor(key);
     const agentOptions = this.agentOptions();
     const setup = async (agentCtx, agent) => {
@@ -278,7 +292,7 @@ export class StarlitBridge {
           this.logger?.warn?.(`注入提示段失败：${error?.message ?? error}`);
         }
       }
-      await this.setupAgent(agentCtx, agent, tools);
+      await this.setupAgent(agentCtx, agent, tools, allowedTools);
     };
 
     // 插件重载时，上一个 agent 可能还没拆干净；给它一点时间再重试 resume。
@@ -340,19 +354,24 @@ export class StarlitBridge {
    */
   reply(request) {
     // 请求自己可以指定走哪条路：model=chat 走模型通道，model=agent:<键> 指定会话键。
-    // 用了 agent:<键> 就是明确要一个能干活的会话，工具按打开处理。
+    // 若调用方传入 trusted=false 且带 allowedTools，走受限工具的隔离 agent 会话。
     const requested = String(request?.model ?? '');
     const forced = requested === 'chat' ? 'chat' : requested.startsWith('agent:') ? 'agent' : '';
-    const mode = forced || this.config.mode;
+    const restrictedAgent = request?.trusted === false && Array.isArray(request?.allowedTools) && request.allowedTools.length > 0;
+    const mode = forced || (restrictedAgent ? 'agent' : this.config.mode);
     if (mode !== 'agent') return this.runChat(request);
     const explicit = requested.startsWith('agent:');
-    const key = explicit ? (requested.slice(6) || 'default') : this.sessionKeyFor(request);
-    const tools = explicit ? true : this.config.tools;
+    const key = request?.sessionKey
+      ? String(request.sessionKey)
+      : explicit
+        ? (requested.slice(6) || 'default')
+        : this.sessionKeyFor(request);
+    const allowedTools = request?.trusted === false ? (request?.allowedTools ?? []) : null;
+    const tools = request?.trusted === false ? false : (explicit ? true : this.config.tools);
     const persona = !explicit && this.config.persona === 'starlit';
     // 按会话各排各的：同一条会话仍串行，不同会话并行。
-    // 以前是一条全局链，新会话会被旧会话堵住，看起来像「开了新会话没反应」。
     const previous = this.queues.get(key) ?? Promise.resolve();
-    const run = previous.then(() => this.runTurn({ ...request, key, tools, persona }));
+    const run = previous.then(() => this.runTurn({ ...request, key, tools, allowedTools, persona }));
     const settled = run.then(
       () => undefined,
       () => undefined,
@@ -417,8 +436,14 @@ export class StarlitBridge {
     return { text: answer, sessionId: 'chat' };
   }
 
-  /** @param {{ messages: any[] }} request */
-  async runTurn({ messages, key = 'fixed', tools = this.config.tools, persona = this.config.persona === 'starlit' }) {
+  /** @param {{ messages: any[]; key?: string; tools?: boolean; allowedTools?: string[] | null; persona?: boolean }} request */
+  async runTurn({
+    messages,
+    key = 'fixed',
+    tools = this.config.tools,
+    allowedTools = null,
+    persona = this.config.persona === 'starlit',
+  }) {
     const system = (messages ?? [])
       .filter((message) => message?.role === 'system')
       .map((message) => textOf(message.content))
@@ -441,7 +466,7 @@ export class StarlitBridge {
         ? `${PERSONA_HEAD}\n${system}\n${PERSONA_TAIL}`
         : system
       : '';
-    const agent = await this.ensureAgent(key, tools, sectionText);
+    const agent = await this.ensureAgent(key, tools, sectionText, allowedTools);
     const before = agent.session.deriveMessages().length;
     const beforeSeq = Number(agent.session.seq ?? 0);
 

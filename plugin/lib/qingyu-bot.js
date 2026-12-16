@@ -541,7 +541,8 @@ export class QingyuBotAdapter {
       const agents = this.ctx?.agents?.list?.() ?? [];
       for (const a of agents) {
         const sid = String(a?.session?.id ?? a?.id ?? '').trim();
-        if (!sid) continue;
+        const agentId = String(a?.id ?? a?.agentId ?? a?.meta?.agentId ?? '').trim();
+        if (!sid && !agentId) continue;
         let title = '';
         try {
           title =
@@ -555,9 +556,10 @@ export class QingyuBotAdapter {
           /* ignore */
         }
         out.push({
-          id: sid,
-          title: title || shortId(sid),
-          running: this.runningTurns.has(sid),
+          id: sid || agentId,
+          agentId: agentId && agentId !== sid ? agentId : '',
+          title: title || shortId(sid || agentId),
+          running: this.runningTurns.has(sid || agentId),
         });
       }
     } catch {
@@ -566,14 +568,23 @@ export class QingyuBotAdapter {
     return out;
   }
 
-  #findAgent(sessionId) {
-    if (!sessionId || !this.ctx?.agents) return null;
+  /** 支持按 DSH sessionId 或 agent-id 直连已有会话。 */
+  #findAgent(idOrAgentId) {
+    const target = String(idOrAgentId || '').trim();
+    if (!target || !this.ctx?.agents) return null;
     try {
-      const direct = this.ctx.agents.get?.(sessionId);
+      const direct = this.ctx.agents.get?.(target);
       if (direct) return direct;
       const list = this.ctx.agents.list?.() ?? [];
       for (const a of list) {
-        if (String(a?.session?.id ?? a?.id ?? '') === sessionId) return a;
+        if (
+          String(a?.session?.id ?? '') === target ||
+          String(a?.id ?? '') === target ||
+          String(a?.agentId ?? '') === target ||
+          String(a?.meta?.agentId ?? '') === target
+        ) {
+          return a;
+        }
       }
     } catch {
       /* ignore */
@@ -588,10 +599,25 @@ export class QingyuBotAdapter {
     );
   }
 
-  #findBindingBySession(sessionId) {
-    const target = String(sessionId || '').trim();
+  #findBindingBySession(sessionId, agent = null) {
+    const candidates = new Set();
+    if (sessionId) candidates.add(String(sessionId).trim());
+    if (agent) {
+      for (const v of [agent?.session?.id, agent?.id, agent?.agentId, agent?.meta?.agentId]) {
+        if (v) candidates.add(String(v).trim());
+      }
+    } else if (sessionId) {
+      const live = this.#findAgent(sessionId);
+      if (live) {
+        for (const v of [live?.session?.id, live?.id, live?.agentId, live?.meta?.agentId]) {
+          if (v) candidates.add(String(v).trim());
+        }
+      }
+    }
     return (
-      (this.config.bindings || []).find((b) => b.enabled && b.sessionId === target) || null
+      (this.config.bindings || []).find(
+        (b) => b.enabled && b.sessionId && candidates.has(String(b.sessionId).trim()),
+      ) || null
     );
   }
 
@@ -697,29 +723,43 @@ export class QingyuBotAdapter {
   }
 
   async #dispatchBatch(roomId, entries) {
+    const wl = parseWhitelist(this.config.whitelist);
+    const allTrusted = entries.every((e) => {
+      const uid = Number(e.msg?.sender_uid || 0);
+      return wl.size === 0 || wl.has(uid);
+    });
+
     const binding = this.#findBindingByRoom(roomId);
     if (binding && binding.sessionId) {
-      const sid = binding.sessionId;
-      // 如果绑定的 DSH 会话当前正在跑一轮，先排队等它 turn/end 再补投，绝不劈断正在说的话
-      if (this.runningTurns.has(sid)) {
-        const list = this.deferredBySession.get(sid) ?? [];
-        list.push({ roomId, binding, items: entries });
-        this.deferredBySession.set(sid, list);
-        this.log(`会话 ${shortId(sid)} 正在运行，${entries.length} 条新消息已排队待本轮结束后补投`);
-        return;
+      if (!allTrusted && !binding.allowNonWhitelist) {
+        const senderUid = Number(entries[entries.length - 1]?.msg?.sender_uid || 0);
+        this.log(
+          `安全拦截：非白名单 UID(${senderUid}) 禁止直连全权限绑定会话 ${shortId(binding.sessionId)}，自动转入受限工具隔离会话（仅允许: ${this.config.nonWhitelistTools || '无工具'}）`,
+        );
+      } else {
+        const agent = this.#findAgent(binding.sessionId);
+        const sid = String(agent?.session?.id || binding.sessionId);
+        // 如果绑定的 DSH 会话当前正在跑一轮，先排队等它 turn/end 再补投，绝不劈断正在说的话
+        if (this.runningTurns.has(sid)) {
+          const list = this.deferredBySession.get(sid) ?? [];
+          list.push({ roomId, binding, items: entries });
+          this.deferredBySession.set(sid, list);
+          this.log(`会话 ${shortId(sid)} 正在运行，${entries.length} 条新消息已排队待本轮结束后补投`);
+          return;
+        }
+        const injected = await this.#injectIntoBoundSession(roomId, binding, entries);
+        if (injected) return;
+        this.log(
+          `绑定会话 ${shortId(binding.sessionId)} 未在运行，${this.bridgeBaseUrl ? '回退到内置桥处理' : '跳过本次消息'}`,
+        );
       }
-      const injected = await this.#injectIntoBoundSession(roomId, binding, entries);
-      if (injected) return;
-      // 若绑定会话暂时未活着，回退日志提示（不默默丢掉）
-      this.log(`绑定会话 ${shortId(sid)} 未在运行，${this.bridgeBaseUrl ? '回退到内置桥处理' : '跳过本次消息'}`);
     }
 
     if (!this.bridgeBaseUrl) return;
-    // 回退路径：按原白名单隔离 + 内置桥串行队列处理
+    // 回退/非白名单隔离路径：按白名单上下文隔离 + 工具白名单限制
     const lastMsg = entries[entries.length - 1].msg;
     const senderUid = Number(lastMsg.sender_uid || 0);
-    const wl = parseWhitelist(this.config.whitelist);
-    const trusted = wl.size === 0 || wl.has(senderUid);
+    const trusted = allTrusted;
     const sessionKey = trusted ? `qingyu:owner:${roomId}` : `qingyu:${roomId}:${senderUid}`;
 
     const prev = this.sessionQueues.get(sessionKey) ?? Promise.resolve();
@@ -893,7 +933,7 @@ export class QingyuBotAdapter {
       }
     }
 
-    const sid = binding.sessionId;
+    const sid = String(agent?.session?.id || binding.sessionId);
     this.wakeState.set(sid, {
       at: Date.now(),
       roomId,
@@ -940,6 +980,9 @@ export class QingyuBotAdapter {
       'x-qingyu-session-key': sessionKey,
       'x-qingyu-trusted': trusted ? '1' : '0',
     };
+    if (!trusted) {
+      headers['x-qingyu-allowed-tools'] = String(this.config.nonWhitelistTools ?? '');
+    }
     if (this.bridgeApiKey) headers.Authorization = `Bearer ${this.bridgeApiKey}`;
 
     let replyText = '';
@@ -1325,18 +1368,19 @@ export class QingyuBotAdapter {
 
   syncReplyGates() {
     const cfg = this.config;
-    const neededSids = new Set();
+    const neededMap = new Map(); // canonical sessionId -> agent
     for (const b of cfg.bindings || []) {
       if (b.enabled && b.type === 'group' && b.gate && b.sessionId) {
-        neededSids.add(b.sessionId);
+        const agent = this.#findAgent(b.sessionId);
+        if (!agent || typeof agent?.ctx?.tools?.register !== 'function') continue;
+        const realSid = String(agent?.session?.id || b.sessionId);
+        neededMap.set(realSid, agent);
       }
     }
 
     // 挂载新增或重建后的 agent
-    for (const sid of neededSids) {
-      const agent = this.#findAgent(sid);
-      if (!agent || typeof agent?.ctx?.tools?.register !== 'function') continue;
-      const existing = this.gateHandles.get(sid);
+    for (const [realSid, agent] of neededMap.entries()) {
+      const existing = this.gateHandles.get(realSid);
       if (existing && existing.agent === agent) continue;
       if (existing) {
         try {
@@ -1344,20 +1388,20 @@ export class QingyuBotAdapter {
         } catch {
           /* ignore */
         }
-        this.gateHandles.delete(sid);
+        this.gateHandles.delete(realSid);
       }
       try {
-        const off = agent.ctx.tools.register(this.#makeReplyGateTool(agent, sid));
-        this.gateHandles.set(sid, { agent, off });
-        this.log(`已为群绑定会话 ${shortId(sid)} 挂载回复门槛工具`);
+        const off = agent.ctx.tools.register(this.#makeReplyGateTool(agent, realSid));
+        this.gateHandles.set(realSid, { agent, off });
+        this.log(`已为群绑定会话 ${shortId(realSid)} 挂载回复门槛工具`);
       } catch (err) {
-        this.log(`挂载回复门槛工具失败 (${shortId(sid)})：${err?.message ?? err}`);
+        this.log(`挂载回复门槛工具失败 (${shortId(realSid)})：${err?.message ?? err}`);
       }
     }
 
     // 卸载不再需要的门槛工具
     for (const [sid, handle] of [...this.gateHandles.entries()]) {
-      if (neededSids.has(sid)) continue;
+      if (neededMap.has(sid)) continue;
       try {
         handle.off?.();
       } catch {

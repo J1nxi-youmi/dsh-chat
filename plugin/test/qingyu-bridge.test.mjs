@@ -78,6 +78,7 @@ try {
   const listeners = new Map();
 
   const mockAgent = {
+    id: 'agent_fish_main',
     session: { id: 'sess_group_1', title: '群助手', meta: { cwd: tmp } },
     followup: async (msg) => {
       followups.push(msg);
@@ -367,8 +368,83 @@ try {
     console.log('✓ /dsh-qingyu-bridge/* 控制路由 + lib/client.js 前端面板注册通过');
   }
 
+  // 7) agent-id 直连会话 + 非白名单工具白名单拦截（防止 10003 拿到主会话全部工具）
+  {
+    const bridgeCalls = [];
+    const adapter2 = new QingyuBotAdapter({
+      ctx: mockCtx,
+      bridgeBaseUrl: 'http://127.0.0.1:18790/v1',
+      bridgeApiKey: 'k',
+      configStore: new BridgeConfigStore({
+        configFile: join(tmp, 'config2.json'),
+        seed: {
+          enabled: true,
+          serverUrl: 'https://qy.example.com',
+          botToken: 'qy_test_token',
+          whitelist: '10001',
+          nonWhitelistTools: 'web_search',
+          batchWindowMs: 0,
+          bindings: [
+            {
+              roomId: 'group:100001',
+              type: 'group',
+              sessionId: 'agent_fish_main', // 直接按 agent-id 绑定
+              enabled: true,
+              gate: true,
+              sendEnabled: true,
+              receiveEnabled: true,
+            },
+          ],
+        },
+      }),
+      inboxDir: join(tmp, 'inbox2'),
+      fetchImpl: async (url, init = {}) => {
+        if (String(url).includes('/chat/completions')) {
+          bridgeCalls.push({ url: String(url), headers: init.headers });
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ choices: [{ message: { content: '受限回复' } }] }),
+          };
+        }
+        return mockFetch(url, init);
+      },
+      WebSocketImpl: null,
+    });
+    adapter2.botUid = 90001;
+    const beforeFollowups = followups.length;
+
+    // 1) 白名单 10001 可通过 agent-id 直连绑定会话
+    adapter2.handleIncomingFrame('group:100001', {
+      id: 'm_owner_ag',
+      sender_uid: 10001,
+      sender_nickname: '主人',
+      text: '@90001 用 agent-id 叫你',
+      attachments: [],
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(followups.length, beforeFollowups + 1, '白名单应通过 agent-id 直连主会话');
+
+    // 2) 非白名单 10003 绝不能进入全权限绑定会话，应转入受限桥并带 x-qingyu-allowed-tools=web_search
+    adapter2.handleIncomingFrame('group:100001', {
+      id: 'm_friend_10003',
+      sender_uid: 10003,
+      sender_nickname: '好友10003',
+      text: '@90001 帮我查天气',
+      attachments: [],
+    });
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(followups.length, beforeFollowups + 1, '非白名单 10003 严禁进入主人全权限绑定会话');
+    assert.equal(bridgeCalls.length, 1, '非白名单 10003 应自动分流到受限桥');
+    assert.equal(bridgeCalls[0].headers['x-qingyu-trusted'], '0');
+    assert.equal(bridgeCalls[0].headers['x-qingyu-allowed-tools'], 'web_search');
+    assert.equal(bridgeCalls[0].headers['x-qingyu-session-key'], 'qingyu:group:100001:10003');
+    adapter2.stop();
+    console.log('✓ agent-id 直连会话 + 非白名单工具白名单防线（10003 仅 web_search）');
+  }
+
   adapter.stop();
-  console.log('\n青屿双向桥接插件全部 6 组核心测试通过！');
+  console.log('\n青屿双向桥接插件全部 7 组核心测试通过！');
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }

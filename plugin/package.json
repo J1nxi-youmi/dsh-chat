@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-chat",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "青屿（Qingyu IM v2.3）DSH 双向互通插件：支持多房间会话绑定、双向图文/贴纸/表情、群聊回复门槛停轮、被点名后接着听、连发攒批与独立 DSH 设置面板。",
   "type": "module",

@@ -462,13 +462,20 @@ class HttpQingyuBackend implements QingyuBackend {
     final headers = _headers(contentType: contentType)
       ..['X-Filename'] = Uri.encodeComponent(filename);
 
-    final resp = await _client
-        .post(
-          _endpoint('/api/me/avatar'),
-          headers: headers,
-          body: bytes,
-        )
-        .timeout(const Duration(seconds: 20));
+    final timeoutSeconds =
+        (60 + (bytes.length / (256 * 1024)).ceil()).clamp(60, 180);
+    final http.Response resp;
+    try {
+      resp = await _client
+          .post(
+            _endpoint('/api/me/avatar'),
+            headers: headers,
+            body: bytes,
+          )
+          .timeout(Duration(seconds: timeoutSeconds));
+    } on TimeoutException {
+      throw Exception('上传头像超时，请检查网络或尝试换一张更小的图片');
+    }
 
     if (resp.statusCode != 200) {
       throw Exception(_extractError(resp, '上传头像失败'));
@@ -1261,13 +1268,20 @@ class HttpQingyuBackend implements QingyuBackend {
   }) async {
     final headers = _headers(contentType: contentType)
       ..['X-Filename'] = Uri.encodeComponent(filename);
-    final resp = await _client
-        .post(
-          _endpoint('/api/admin/bots/$botUid/avatar'),
-          headers: headers,
-          body: bytes,
-        )
-        .timeout(const Duration(seconds: 20));
+    final timeoutSeconds =
+        (60 + (bytes.length / (256 * 1024)).ceil()).clamp(60, 180);
+    final http.Response resp;
+    try {
+      resp = await _client
+          .post(
+            _endpoint('/api/admin/bots/$botUid/avatar'),
+            headers: headers,
+            body: bytes,
+          )
+          .timeout(Duration(seconds: timeoutSeconds));
+    } on TimeoutException {
+      throw Exception('上传 Bot 头像超时，请检查网络或确认服务端已更新 10MB 限制');
+    }
     if (resp.statusCode != 200) {
       throw Exception(_extractError(resp, '上传 Bot 头像失败'));
     }

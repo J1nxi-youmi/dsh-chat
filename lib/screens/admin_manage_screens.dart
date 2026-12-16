@@ -264,6 +264,7 @@ class BotsManageScreen extends StatefulWidget {
 class _BotsManageScreenState extends State<BotsManageScreen> {
   List<BotAccount> _bots = const <BotAccount>[];
   bool _loading = true;
+  int? _uploadingBotUid;
 
   @override
   void initState() {
@@ -407,6 +408,7 @@ class _BotsManageScreenState extends State<BotsManageScreen> {
   }
 
   Future<void> _changeBotAvatar(BotAccount bot) async {
+    if (_uploadingBotUid != null) return;
     final files = await FilePicker.pickFiles(type: FileType.image);
     if (files.isEmpty) return;
     final picked = files.first;
@@ -423,6 +425,7 @@ class _BotsManageScreenState extends State<BotsManageScreen> {
         : lower.endsWith('.webp')
             ? 'image/webp'
             : 'image/jpeg';
+    setState(() => _uploadingBotUid = bot.uid);
     try {
       await widget.backend.uploadBotAvatar(
         botUid: bot.uid,
@@ -434,6 +437,8 @@ class _BotsManageScreenState extends State<BotsManageScreen> {
       await _load();
     } catch (e) {
       _toast(e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) setState(() => _uploadingBotUid = null);
     }
   }
 
@@ -506,8 +511,18 @@ class _BotsManageScreenState extends State<BotsManageScreen> {
                                       child: const Text('改名'),
                                     ),
                                     OutlinedButton(
-                                      onPressed: () => _changeBotAvatar(bot),
-                                      child: const Text('换头像'),
+                                      onPressed: _uploadingBotUid == bot.uid
+                                          ? null
+                                          : () => _changeBotAvatar(bot),
+                                      child: _uploadingBotUid == bot.uid
+                                          ? const SizedBox(
+                                              width: 14,
+                                              height: 14,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            )
+                                          : const Text('换头像'),
                                     ),
                                     OutlinedButton(
                                       onPressed: () async {

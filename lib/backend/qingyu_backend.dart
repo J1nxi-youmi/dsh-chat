@@ -1,5 +1,15 @@
 import '../models/models.dart';
 
+/// 服务端明确返回 401（Token 被吊销/改密/过期）时抛出，用于自动恢复会话失败后退回登录页。
+class UnauthorizedException implements Exception {
+  const UnauthorizedException([this.message = '登录凭证已失效，请重新登录']);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// 青屿 IM v2.3 统一后端接口。
 abstract class QingyuBackend {
   ServerInfo get serverInfo;

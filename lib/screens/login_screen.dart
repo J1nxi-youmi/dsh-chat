@@ -98,6 +98,8 @@ class _LoginScreenState extends State<LoginScreen> {
           host: _server.host,
           uid: session.uid,
           token: session.token,
+          displayName: session.displayName,
+          avatarUrl: session.avatarUrl,
         );
         if (!mounted) return;
         widget.onLoginSuccess(session);
@@ -145,6 +147,8 @@ class _LoginScreenState extends State<LoginScreen> {
         host: _server.host,
         uid: session.uid,
         token: session.token,
+        displayName: session.displayName,
+        avatarUrl: session.avatarUrl,
       );
       if (!mounted) return;
       widget.onLoginSuccess(session);
@@ -172,7 +176,8 @@ class _LoginScreenState extends State<LoginScreen> {
         host: _server.host,
         uid: cached.uid,
         token: cached.token,
-        displayName: cached.uid,
+        displayName: cached.displayName ?? cached.uid,
+        avatarUrl: cached.avatarUrl,
       );
       await widget.backend.restoreSession(session);
       if (!mounted) return;

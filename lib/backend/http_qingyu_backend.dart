@@ -369,6 +369,12 @@ class HttpQingyuBackend implements QingyuBackend {
     _connectWs();
     try {
       await fetchProfile();
+    } on UnauthorizedException {
+      _disconnectWs();
+      _session = null;
+      _profile = null;
+      _notify();
+      rethrow;
     } catch (_) {
       _notify();
     }
@@ -421,6 +427,9 @@ class HttpQingyuBackend implements QingyuBackend {
         .get(_endpoint('/api/me'), headers: _headers())
         .timeout(_timeout);
 
+    if (resp.statusCode == 401) {
+      throw UnauthorizedException(_extractError(resp, '登录凭证已失效，请重新登录'));
+    }
     if (resp.statusCode != 200) {
       throw Exception(_extractError(resp, '获取个人资料失败'));
     }

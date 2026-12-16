@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
@@ -48,6 +49,27 @@ class UpdateCancelToken {
 
 class AppUpdateService {
   static const String _repo = 'J1nxi-youmi/dsh-chat';
+
+  /// 全局最近一次检测到的版本信息，供「我的」页实时显示红点与新版提示。
+  static final ValueNotifier<AppUpdateInfo?> latestInfo =
+      ValueNotifier<AppUpdateInfo?>(null);
+  static DateTime? _lastSilentCheckAt;
+
+  /// 轻量静默检测（10 分钟内复用缓存，失败静默忽略）。
+  static Future<AppUpdateInfo?> checkSilently(String currentVersion) async {
+    final now = DateTime.now();
+    if (_lastSilentCheckAt != null &&
+        now.difference(_lastSilentCheckAt!) < const Duration(minutes: 10) &&
+        latestInfo.value != null) {
+      return latestInfo.value;
+    }
+    _lastSilentCheckAt = now;
+    try {
+      return await checkUpdate(currentVersion);
+    } catch (_) {
+      return latestInfo.value;
+    }
+  }
 
   static List<int> _parseParts(String raw) {
     final match = RegExp(r'\d+(\.\d+)*')
@@ -183,7 +205,7 @@ class AppUpdateService {
       }
     }
 
-    return AppUpdateInfo(
+    final result = AppUpdateInfo(
       currentVersion: currentVersion,
       latestVersion: latestVersion,
       hasUpdate: compareVersions(latestVersion, currentVersion) > 0,
@@ -198,6 +220,9 @@ class AppUpdateService {
       apkName: apkName,
       apkSize: apkSize,
     );
+    latestInfo.value = result;
+    _lastSilentCheckAt = DateTime.now();
+    return result;
   }
 
   /// App 内流式下载 APK 并调起系统安装器（支持实时进度与取消）。

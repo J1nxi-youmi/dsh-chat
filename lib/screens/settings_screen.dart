@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../backend/qingyu_backend.dart';
+import '../services/update_service.dart';
 import '../theme/qingyu_theme.dart';
 import '../widgets/change_password_dialog.dart';
 import '../widgets/haiwu_atoms.dart';
@@ -45,6 +46,7 @@ class _MyViewState extends State<MyView> {
     _subscription = widget.backend.updates.listen((_) {
       if (mounted) setState(() {});
     });
+    unawaited(AppUpdateService.checkSilently(widget.appVersion));
   }
 
   @override
@@ -219,13 +221,49 @@ class _MyViewState extends State<MyView> {
                       onTap: _pickThemeMode,
                     ),
                   ),
-                  SettingsRow(
-                    icon: Icons.system_update_outlined,
-                    title: '关于与更新',
-                    value: 'v${widget.appVersion}',
-                    onTap: () => _push(
-                      AppUpdateScreen(currentVersion: widget.appVersion),
-                    ),
+                  ValueListenableBuilder<AppUpdateInfo?>(
+                    valueListenable: AppUpdateService.latestInfo,
+                    builder: (context, updateInfo, _) {
+                      final hasNew = updateInfo?.hasUpdate == true;
+                      return SettingsRow(
+                        icon: Icons.system_update_outlined,
+                        title: '关于与更新',
+                        value: hasNew ? null : 'v${widget.appVersion}',
+                        trailing: hasNew
+                            ? Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Container(
+                                    width: 7,
+                                    height: 7,
+                                    decoration: const BoxDecoration(
+                                      color: Haiwu.unread,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    '发现新版 v${updateInfo!.latestVersion}',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Haiwu.unread,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: 18,
+                                    color: Haiwu.textSecondary(context),
+                                  ),
+                                ],
+                              )
+                            : null,
+                        onTap: () => _push(
+                          AppUpdateScreen(currentVersion: widget.appVersion),
+                        ),
+                      );
+                    },
                   ),
                 ],
               ),

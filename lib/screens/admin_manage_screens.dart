@@ -959,20 +959,27 @@ class _AppUpdateScreenState extends State<AppUpdateScreen> {
                   ],
                 ),
               )
-            else if (info.apkDownloadUrl != null)
+            else
               FilledButton.icon(
-                onPressed: () => _startDownload(info),
+                onPressed: (info.hasUpdate && info.apkDownloadUrl != null)
+                    ? () => _startDownload(info)
+                    : null,
                 style: FilledButton.styleFrom(
                   minimumSize: const Size.fromHeight(48),
+                  disabledBackgroundColor: Haiwu.surfaceAlt(context),
+                  disabledForegroundColor: secondaryText,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
                   ),
                 ),
-                icon: const Icon(Icons.download_rounded, size: 19),
-                label: Text(
+                icon: Icon(
                   info.hasUpdate
-                      ? '下载并安装 v${info.latestVersion}'
-                      : '重新下载安装包（v${info.latestVersion}）',
+                      ? Icons.system_update_rounded
+                      : Icons.check_circle_outline_rounded,
+                  size: 19,
+                ),
+                label: Text(
+                  info.hasUpdate ? '更新到 v${info.latestVersion}' : '更新（已是最新版本）',
                   style: const TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w600,

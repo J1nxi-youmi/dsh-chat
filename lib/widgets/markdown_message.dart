@@ -25,13 +25,11 @@ class MarkdownMessage extends StatelessWidget {
     required this.text,
     required this.color,
     this.fontSize = 15,
-    this.onLongPress,
   });
 
   final String text;
   final Color color;
   final double fontSize;
-  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -157,9 +155,8 @@ class MarkdownMessage extends StatelessWidget {
             TextStyle(fontSize: fontSize, height: 1.45, color: color))
         .copyWith(color: style?.color ?? color);
     final spans = _inlineSpans(context, content, base);
-    return SelectableText.rich(
+    return Text.rich(
       TextSpan(style: base, children: spans),
-      onTap: null,
     );
   }
 
@@ -254,7 +251,7 @@ class MarkdownMessage extends StatelessWidget {
             ),
           ),
           Expanded(
-            child: SelectableText.rich(
+            child: Text.rich(
               TextSpan(style: base, children: _inlineSpans(context, content, base)),
             ),
           ),
@@ -273,7 +270,7 @@ class MarkdownMessage extends StatelessWidget {
           left: BorderSide(color: Haiwu.brand.withValues(alpha: 0.6), width: 2.5),
         ),
       ),
-      child: SelectableText.rich(
+      child: Text.rich(
         TextSpan(style: base, children: _inlineSpans(context, content, base)),
       ),
     );
@@ -344,7 +341,7 @@ class MarkdownMessage extends StatelessWidget {
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.fromLTRB(10, 2, 10, 10),
-            child: SelectableText(
+            child: Text(
               code,
               style: TextStyle(
                 fontFamily: 'monospace',

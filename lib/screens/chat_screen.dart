@@ -29,7 +29,7 @@ const List<String> _commonEmojis = <String>[
   '❤️', '💚', '✨', '🌟', '🌙', '☕', '🍵', '🐱',
 ];
 
-enum _BubbleAction { copy, reply, recall, localDelete, copyMedia, save, transcribe }
+enum _BubbleAction { copy, selectText, reply, recall, localDelete, copyMedia, save, transcribe }
 
 enum _OutboxStatus { sending, failed }
 
@@ -758,6 +758,8 @@ class _ChatPaneState extends State<ChatPane> {
       if (msg.content.trim().isNotEmpty)
         ('复制文字', Icons.content_copy_rounded, _BubbleAction.copy),
       if (msg.content.trim().isNotEmpty)
+        ('选择部分文字', Icons.select_all_rounded, _BubbleAction.selectText),
+      if (msg.content.trim().isNotEmpty)
         ('引用回复', Icons.reply_rounded, _BubbleAction.reply),
       if (hasVoice) ('语音转文字', Icons.text_fields_rounded, _BubbleAction.transcribe),
       if (hasImage || hasFile)
@@ -831,6 +833,8 @@ class _ChatPaneState extends State<ChatPane> {
       case _BubbleAction.copy:
         await Clipboard.setData(ClipboardData(text: msg.content));
         _toast('已复制到剪贴板');
+      case _BubbleAction.selectText:
+        await _openSelectTextSheet(msg.content);
       case _BubbleAction.reply:
         setState(() => _replyTarget = msg);
       case _BubbleAction.transcribe:
@@ -848,6 +852,61 @@ class _ChatPaneState extends State<ChatPane> {
         await _cache.saveHiddenMessages(_hiddenMsgIds);
         _toast('已在本地隐藏该消息');
     }
+  }
+
+  Future<void> _openSelectTextSheet(String text) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    '自由选择文字',
+                    style: Theme.of(ctx)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () async {
+                      await Clipboard.setData(ClipboardData(text: text));
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                      _toast('已复制全文');
+                    },
+                    child: const Text('复制全文'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.5,
+                ),
+                child: SingleChildScrollView(
+                  child: SelectableText(
+                    text,
+                    style: TextStyle(
+                      fontSize: 15.5,
+                      height: 1.55,
+                      color: Haiwu.textPrimary(ctx),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   MessageAttachment? _primaryAttachment(ChatMessage msg) {

@@ -380,6 +380,27 @@ class RoomMember {
   final String? avatarUrl;
   final String role;
   final String userRole;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'uid': uid,
+        'nickname': nickname,
+        'avatarUrl': avatarUrl,
+        'role': role,
+        'userRole': userRole,
+      };
+
+  static RoomMember? fromJson(dynamic raw) {
+    if (raw is! Map<String, dynamic>) return null;
+    final uid = (raw['uid'] as num?)?.toInt() ?? 0;
+    if (uid <= 0) return null;
+    return RoomMember(
+      uid: uid,
+      nickname: (raw['nickname'] ?? '$uid').toString(),
+      avatarUrl: raw['avatarUrl']?.toString(),
+      role: (raw['role'] ?? 'member').toString(),
+      userRole: (raw['userRole'] ?? 'member').toString(),
+    );
+  }
 }
 
 class DeviceInfo {

@@ -175,6 +175,7 @@ class _ChatPaneState extends State<ChatPane> {
   int _unseen = 0;
   String? _loadError;
   String? _overrideTitle;
+  String? _overrideAvatarUrl;
   int? _mentionStart;
   String _mentionQuery = '';
   ChatMessage? _replyTarget;
@@ -241,6 +242,13 @@ class _ChatPaneState extends State<ChatPane> {
       _oldestSeq = 0;
       _hasMore = false;
     }
+    if (_isGroup) {
+      final cachedMembers =
+          _cache.getMemoryRoomMembers(widget.conversation.id);
+      if (cachedMembers != null && cachedMembers.isNotEmpty) {
+        _groupMembers = cachedMembers;
+      }
+    }
   }
 
   Future<void> _initRoomDiskCache() async {
@@ -279,6 +287,7 @@ class _ChatPaneState extends State<ChatPane> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.conversation.id != widget.conversation.id) {
       _overrideTitle = null;
+      _overrideAvatarUrl = null;
       _replyTarget = null;
       _highlightedSeq = null;
       _mentionStart = null;
@@ -306,8 +315,15 @@ class _ChatPaneState extends State<ChatPane> {
   Future<void> _loadGroupMembers() async {
     if (!_isGroup) return;
     final roomId = widget.conversation.id;
+    if (_groupMembers.isEmpty) {
+      final disk = await _cache.loadCachedRoomMembers(roomId);
+      if (mounted && widget.conversation.id == roomId && disk.isNotEmpty) {
+        setState(() => _groupMembers = disk);
+      }
+    }
     try {
       final list = await widget.backend.fetchRoomMembers(roomId);
+      unawaited(_cache.saveCachedRoomMembers(roomId, list));
       if (!mounted || widget.conversation.id != roomId) return;
       setState(() => _groupMembers = list);
     } catch (_) {}
@@ -964,11 +980,16 @@ class _ChatPaneState extends State<ChatPane> {
             backend: widget.backend,
             conversation: widget.conversation.copyWith(
               title: _overrideTitle ?? widget.conversation.title,
+              avatarUrl: _overrideAvatarUrl ?? widget.conversation.avatarUrl,
             ),
+            initialMembers: _groupMembers,
             onSearchMessages: _openSearch,
             onClearLocalHistory: _clearLocalHistory,
             onTitleUpdated: (next) {
               if (mounted) setState(() => _overrideTitle = next);
+            },
+            onAvatarUpdated: (next) {
+              if (mounted) setState(() => _overrideAvatarUrl = next);
             },
           ),
         ),
@@ -1356,7 +1377,8 @@ class _ChatPaneState extends State<ChatPane> {
 
   Widget _buildHeader(BuildContext context) {
     final conv = widget.conversation;
-    final avatarUrl = widget.backend.resolveMediaUrl(conv.avatarUrl);
+    final avatarUrl =
+        widget.backend.resolveMediaUrl(_overrideAvatarUrl ?? conv.avatarUrl);
     return Container(
       decoration: BoxDecoration(
         color: Haiwu.surface(context),

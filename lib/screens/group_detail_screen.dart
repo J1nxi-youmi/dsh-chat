@@ -1,43 +1,59 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../backend/qingyu_backend.dart';
 import '../models/models.dart';
+import '../services/host_local_cache.dart';
 import '../theme/qingyu_theme.dart';
 import '../widgets/haiwu_atoms.dart';
 import '../widgets/user_avatar.dart';
 import 'user_profile_screen.dart';
 
-/// 全屏群聊详情与管理页：群成员网格、勾选好友拉人、改群名、设管理、转让群主、退群/解散。
+/// 全屏群聊详情与管理页：群成员网格、换群头像、勾选好友拉人、改群名、设管理、转让群主、退群/解散。
 class GroupDetailScreen extends StatefulWidget {
   const GroupDetailScreen({
     super.key,
     required this.backend,
     required this.conversation,
+    this.initialMembers,
     this.onOpenRoom,
     this.onRefreshNeeded,
     this.onSearchMessages,
     this.onClearLocalHistory,
     this.onTitleUpdated,
+    this.onAvatarUpdated,
   });
 
   final QingyuBackend backend;
   final Conversation conversation;
+  final List<RoomMember>? initialMembers;
   final Future<void> Function(String roomId)? onOpenRoom;
   final Future<void> Function()? onRefreshNeeded;
   final VoidCallback? onSearchMessages;
   final Future<void> Function()? onClearLocalHistory;
   final ValueChanged<String>? onTitleUpdated;
+  final ValueChanged<String>? onAvatarUpdated;
 
   @override
   State<GroupDetailScreen> createState() => _GroupDetailScreenState();
 }
 
 class _GroupDetailScreenState extends State<GroupDetailScreen> {
+  static const int _maxAvatarBytes = 10 * 1024 * 1024;
+
   List<RoomMember> _members = const <RoomMember>[];
   late String _title;
-  bool _loading = true;
+  String? _avatarUrl;
+  Uint8List? _pendingAvatarBytes;
+  bool _loadingMembers = true;
+  bool _uploadingAvatar = false;
   bool _busy = false;
+
+  HostLocalCache get _cache => HostLocalCache(widget.backend.serverInfo.host);
 
   int get _myUid =>
       int.tryParse(widget.backend.currentSession?.uid ?? '') ?? 0;
@@ -67,22 +83,165 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
   void initState() {
     super.initState();
     _title = widget.conversation.title;
-    _loadMembers();
+    _avatarUrl = widget.conversation.avatarUrl;
+
+    // 首帧同步命中已传入或内存缓存的群成员列表，零转圈秒开群聊信息页
+    final seeded = widget.initialMembers;
+    if (seeded != null && seeded.isNotEmpty) {
+      _members = List<RoomMember>.of(seeded);
+      _loadingMembers = false;
+    } else {
+      final mem = _cache.getMemoryRoomMembers(widget.conversation.id);
+      if (mem != null && mem.isNotEmpty) {
+        _members = mem;
+        _loadingMembers = false;
+      }
+    }
+    unawaited(_loadMembers());
   }
 
   Future<void> _loadMembers() async {
+    if (_members.isEmpty) {
+      final disk = await _cache.loadCachedRoomMembers(widget.conversation.id);
+      if (mounted && disk.isNotEmpty) {
+        setState(() {
+          _members = disk;
+          _loadingMembers = false;
+        });
+      }
+    }
     try {
       final list = await widget.backend.fetchRoomMembers(widget.conversation.id);
+      unawaited(_cache.saveCachedRoomMembers(widget.conversation.id, list));
       if (!mounted) return;
       setState(() {
         _members = list;
-        _loading = false;
+        _loadingMembers = false;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
+      setState(() => _loadingMembers = false);
+      if (_members.isEmpty) {
+        _toast(e.toString().replaceFirst('Exception: ', ''));
+      }
+    }
+  }
+
+  String? _detectImageMime(String filename, Uint8List bytes) {
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return 'image/png';
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return 'image/jpeg';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return 'image/webp';
+    }
+    final lower = filename.toLowerCase();
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    return null;
+  }
+
+  Future<void> _changeGroupAvatar() async {
+    if (_uploadingAvatar || _busy) return;
+    if (!_isAdminOrOwner) {
+      final resolved = widget.backend.resolveMediaUrl(_avatarUrl);
+      if (resolved != null && resolved.isNotEmpty) {
+        await _previewGroupAvatar(resolved);
+      } else {
+        _toast('仅群主或管理员可以更换群头像');
+      }
+      return;
+    }
+
+    try {
+      final files = await FilePicker.pickFiles(type: FileType.image);
+      if (files.isEmpty) return;
+      final picked = files.first;
+      final path = picked.path;
+      if (path == null || path.isEmpty) {
+        _toast('无法读取所选图片，请重新选择');
+        return;
+      }
+      final bytes = await File(path).readAsBytes();
+      if (bytes.isEmpty) {
+        _toast('图片内容为空，请重新选择');
+        return;
+      }
+      if (bytes.length > _maxAvatarBytes) {
+        _toast('群头像大小不能超过 10MB');
+        return;
+      }
+      final mime = _detectImageMime(picked.name, bytes);
+      if (mime == null) {
+        _toast('群头像仅支持 jpg、png、webp 格式');
+        return;
+      }
+      if (!mounted) return;
+      setState(() {
+        _pendingAvatarBytes = bytes;
+        _uploadingAvatar = true;
+      });
+      final newUrl = await widget.backend.uploadGroupAvatar(
+        roomId: widget.conversation.id,
+        bytes: bytes,
+        filename: picked.name,
+        contentType: mime,
+      );
+      if (!mounted) return;
+      setState(() {
+        _avatarUrl = newUrl;
+        _pendingAvatarBytes = null;
+        _uploadingAvatar = false;
+      });
+      widget.onAvatarUpdated?.call(newUrl);
+      if (widget.onRefreshNeeded != null) {
+        unawaited(widget.onRefreshNeeded!());
+      }
+      _toast('群头像已更新');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _pendingAvatarBytes = null;
+        _uploadingAvatar = false;
+      });
       _toast(e.toString().replaceFirst('Exception: ', ''));
     }
+  }
+
+  Future<void> _previewGroupAvatar(String url) async {
+    await showDialog<void>(
+      context: context,
+      barrierColor: Colors.black87,
+      builder: (ctx) => GestureDetector(
+        onTap: () => Navigator.of(ctx).pop(),
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: Center(
+            child: InteractiveViewer(
+              child: Image.network(url, fit: BoxFit.contain),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _toast(String text) {
@@ -714,7 +873,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
           icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19),
         ),
         title: Text(
-          '群聊信息（${_members.length}）',
+          _members.isEmpty ? '群聊信息' : '群聊信息（${_members.length}）',
           style: TextStyle(
             fontSize: 17,
             fontWeight: FontWeight.w600,
@@ -722,15 +881,24 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
           ),
         ),
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              children: [
-                // 1. 群成员头像网格卡片
-                Container(
-                  color: surface,
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-                  child: Wrap(
+      body: ListView(
+        children: [
+          // 1. 群成员头像网格卡片
+          Container(
+            color: surface,
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+            child: _members.isEmpty && _loadingMembers
+                ? const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 20),
+                    child: Center(
+                      child: SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(strokeWidth: 2.2),
+                      ),
+                    ),
+                  )
+                : Wrap(
                     spacing: 12,
                     runSpacing: 14,
                     children: [
@@ -750,22 +918,66 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
                         ),
                     ],
                   ),
+          ),
+
+          const SizedBox(height: 8),
+
+          // 2. 群基础设置分组
+          Container(
+            color: surface,
+            child: Column(
+              children: [
+                InkWell(
+                  onTap: _uploadingAvatar ? null : _changeGroupAvatar,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 11,
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          '群头像',
+                          style: TextStyle(
+                            fontSize: 15.5,
+                            color: Haiwu.textPrimary(context),
+                          ),
+                        ),
+                        const Spacer(),
+                        if (_uploadingAvatar) ...[
+                          const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                          const SizedBox(width: 10),
+                        ],
+                        QingyuAvatar(
+                          imageUrl: widget.backend.resolveMediaUrl(_avatarUrl),
+                          previewBytes: _pendingAvatarBytes,
+                          size: 40,
+                          isGroup: true,
+                        ),
+                        if (_isAdminOrOwner) ...[
+                          const SizedBox(width: 6),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 20,
+                            color: secondary,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
-
-                const SizedBox(height: 8),
-
-                // 2. 群基础设置分组
-                Container(
-                  color: surface,
-                  child: Column(
-                    children: [
-                      _infoRow(
-                        context,
-                        title: '群聊名称',
-                        value: _title,
-                        showArrow: _isAdminOrOwner,
-                        onTap: _isAdminOrOwner ? _renameGroup : null,
-                      ),
+                Container(height: 0.5, color: divider),
+                _infoRow(
+                  context,
+                  title: '群聊名称',
+                  value: _title,
+                  showArrow: _isAdminOrOwner,
+                  onTap: _isAdminOrOwner ? _renameGroup : null,
+                ),
                       Container(height: 0.5, color: divider),
                       _infoRow(
                         context,

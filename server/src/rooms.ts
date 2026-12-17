@@ -1,8 +1,71 @@
+import fs from 'node:fs';
+import type http from 'node:http';
+import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 
 import { runWriteTx } from './db.js';
 import { hasAcceptedFriendship, isAdminCaller, isBotAccount } from './friends.js';
-import { HttpError } from './http-utils.js';
+import {
+  detectImageType,
+  extractFileUpload,
+  HttpError,
+  readRawBody,
+} from './http-utils.js';
+
+const MAX_GROUP_AVATAR_BYTES = 10 * 1024 * 1024;
+const groupAvatarCacheByDir = new Map<string, Map<number, string>>();
+
+function getGroupAvatarMap(avatarsDir: string): Map<number, string> {
+  const key = path.resolve(avatarsDir);
+  const cached = groupAvatarCacheByDir.get(key);
+  if (cached) return cached;
+
+  const map = new Map<number, string>();
+  const bestTs = new Map<number, number>();
+  try {
+    if (fs.existsSync(avatarsDir)) {
+      for (const name of fs.readdirSync(avatarsDir)) {
+        const m = /^group_(\d+)_(\d+)\.[a-z0-9]+$/i.exec(name);
+        if (!m) continue;
+        const gid = Number(m[1]);
+        const ts = Number(m[2]);
+        if (!Number.isInteger(gid) || !Number.isFinite(ts)) continue;
+        if (ts >= (bestTs.get(gid) ?? -1)) {
+          bestTs.set(gid, ts);
+          map.set(gid, `/api/avatars/${name}`);
+        }
+      }
+    }
+  } catch {
+    // 目录不可读时降级为空头像
+  }
+  groupAvatarCacheByDir.set(key, map);
+  return map;
+}
+
+export function resolveGroupAvatarUrl(gid: number, avatarsDir?: string): string {
+  if (!avatarsDir) return '';
+  return getGroupAvatarMap(avatarsDir).get(gid) ?? '';
+}
+
+function cleanupGroupAvatarFiles(gid: number, avatarsDir?: string, keepFilename?: string): void {
+  if (!avatarsDir) return;
+  try {
+    if (fs.existsSync(avatarsDir)) {
+      const prefix = `group_${gid}_`;
+      for (const name of fs.readdirSync(avatarsDir)) {
+        if (name.startsWith(prefix) && name !== keepFilename) {
+          fs.rmSync(path.join(avatarsDir, name), { force: true });
+        }
+      }
+    }
+    if (!keepFilename) {
+      getGroupAvatarMap(avatarsDir).delete(gid);
+    }
+  } catch {
+    // 清理旧文件失败不影响主流程
+  }
+}
 
 export function makeDmRoomId(u1: number, u2: number): string {
   const [a, b] = u1 < u2 ? [u1, u2] : [u2, u1];
@@ -157,7 +220,7 @@ export function assertRoomMember(db: DatabaseSync, roomId: string, uid: number):
   return row;
 }
 
-export function listUserRooms(db: DatabaseSync, uid: number) {
+export function listUserRooms(db: DatabaseSync, uid: number, avatarsDir?: string) {
   const rows = db
     .prepare(`
       SELECT r.id, r.type, r.title, r.last_seq, r.updated_at,
@@ -206,6 +269,11 @@ export function listUserRooms(db: DatabaseSync, uid: number) {
           peerUid = peer.uid;
           title = peer.nickname || String(peer.uid);
           avatarUrl = peer.avatar_url || '';
+        }
+      } else if (row.type === 'group') {
+        const gid = parseGroupGid(row.id);
+        if (gid !== null) {
+          avatarUrl = resolveGroupAvatarUrl(gid, avatarsDir);
         }
       }
 
@@ -427,12 +495,66 @@ export async function updateGroupRoom(
   });
 }
 
+export async function uploadGroupAvatar(
+  db: DatabaseSync,
+  roomId: string,
+  requesterUid: number,
+  req: http.IncomingMessage,
+  avatarsDir: string,
+): Promise<{ ok: true; id: string; avatar_url: string }> {
+  const myMember = assertRoomMember(db, roomId, requesterUid);
+  const room = db.prepare('SELECT id, type FROM rooms WHERE id = ?').get(roomId) as
+    | { id: string; type: string }
+    | undefined;
+  if (!room || room.type !== 'group') {
+    throw new HttpError(400, '仅群聊支持更换群头像');
+  }
+  if (myMember.role !== 'owner' && myMember.role !== 'admin') {
+    throw new HttpError(403, '仅群主或管理员可以更换群头像');
+  }
+  const gid = parseGroupGid(roomId);
+  if (gid === null) {
+    throw new HttpError(400, '无效的群聊 ID');
+  }
+
+  const rawBody = await readRawBody(req, MAX_GROUP_AVATAR_BYTES + 128 * 1024);
+  const extracted = extractFileUpload(
+    rawBody,
+    String(req.headers['content-type'] || ''),
+    `group_${gid}.png`,
+  );
+  if (extracted.bytes.length === 0) {
+    throw new HttpError(400, '头像文件内容为空');
+  }
+  if (extracted.bytes.length > MAX_GROUP_AVATAR_BYTES) {
+    throw new HttpError(413, '群头像大小不能超过 10MB');
+  }
+  const detected = detectImageType(extracted.bytes);
+  if (!detected) {
+    throw new HttpError(400, '群头像仅支持 jpg、png、webp 格式');
+  }
+
+  fs.mkdirSync(avatarsDir, { recursive: true });
+  const filename = `group_${gid}_${Date.now()}.${detected.ext}`;
+  fs.writeFileSync(path.join(avatarsDir, filename), extracted.bytes);
+  const avatarUrl = `/api/avatars/${filename}`;
+  getGroupAvatarMap(avatarsDir).set(gid, avatarUrl);
+  cleanupGroupAvatarFiles(gid, avatarsDir, filename);
+
+  await runWriteTx(db, () => {
+    db.prepare('UPDATE rooms SET updated_at = ? WHERE id = ?').run(Date.now(), roomId);
+  });
+
+  return { ok: true, id: roomId, avatar_url: avatarUrl };
+}
+
 export async function dissolveGroupRoom(
   db: DatabaseSync,
   roomId: string,
   requesterUid: number,
+  avatarsDir?: string,
 ): Promise<{ ok: true; id: string; dissolved: true }> {
-  return runWriteTx(db, () => {
+  const result = await runWriteTx(db, () => {
     const myMember = assertRoomMember(db, roomId, requesterUid);
     const room = db.prepare('SELECT id, type FROM rooms WHERE id = ?').get(roomId) as
       | { id: string; type: string }
@@ -449,8 +571,12 @@ export async function dissolveGroupRoom(
     if (gid !== null) {
       db.prepare('DELETE FROM groups WHERE gid = ?').run(gid);
     }
-    return { ok: true, id: roomId, dissolved: true };
+    return { ok: true as const, id: roomId, dissolved: true as const, gid };
   });
+  if (result.gid !== null) {
+    cleanupGroupAvatarFiles(result.gid, avatarsDir);
+  }
+  return { ok: true, id: result.id, dissolved: true };
 }
 
 export async function transferGroupOwner(
@@ -553,6 +679,7 @@ export async function removeGroupMember(
   roomId: string,
   requesterUid: number,
   targetUid: number,
+  avatarsDir?: string,
 ): Promise<{
   ok: true;
   room_id: string;
@@ -600,6 +727,7 @@ export async function removeGroupMember(
         db.prepare('DELETE FROM rooms WHERE id = ?').run(roomId);
         if (gid !== null) {
           db.prepare('DELETE FROM groups WHERE gid = ?').run(gid);
+          cleanupGroupAvatarFiles(gid, avatarsDir);
         }
         return {
           ok: true,

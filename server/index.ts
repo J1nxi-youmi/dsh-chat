@@ -58,6 +58,7 @@ import {
   transferGroupOwner,
   updateGroupMemberRole,
   updateGroupRoom,
+  uploadGroupAvatar,
 } from './src/rooms.js';
 import { QingyuWsGateway } from './src/ws.js';
 
@@ -281,7 +282,7 @@ export function createQingyuServer({
 
       // ---- 7. 会话（Rooms）----
       if (method === 'GET' && pathname === '/api/rooms') {
-        return sendJson(res, 200, listUserRooms(db, auth.uid));
+        return sendJson(res, 200, listUserRooms(db, auth.uid, avatarsDir));
       }
 
       if (method === 'POST' && pathname === '/api/rooms/dm') {
@@ -331,7 +332,11 @@ export function createQingyuServer({
         const roomId = decodeURIComponent(roomMemberDeleteMatch[1]);
         const targetUid = Number(roomMemberDeleteMatch[2]);
         if (method === 'DELETE') {
-          return sendJson(res, 200, await removeGroupMember(db, roomId, auth.uid, targetUid));
+          return sendJson(
+            res,
+            200,
+            await removeGroupMember(db, roomId, auth.uid, targetUid, avatarsDir),
+          );
         }
         if (method === 'PATCH') {
           const body = await readJsonBody(req);
@@ -342,6 +347,18 @@ export function createQingyuServer({
             await updateGroupMemberRole(db, roomId, auth.uid, targetUid, role),
           );
         }
+      }
+
+      const roomAvatarMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/avatar$/);
+      if (method === 'POST' && roomAvatarMatch) {
+        const roomId = decodeURIComponent(roomAvatarMatch[1]);
+        const result = await uploadGroupAvatar(db, roomId, auth.uid, req, avatarsDir);
+        wsGateway.broadcastRoom(roomId, {
+          type: 'room.updated',
+          room_id: roomId,
+          avatar_url: result.avatar_url,
+        });
+        return sendJson(res, 200, result);
       }
 
       const roomTransferMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/transfer$/);
@@ -358,10 +375,16 @@ export function createQingyuServer({
         if (method === 'PATCH') {
           const body = await readJsonBody(req);
           const title = String(body.title ?? '');
-          return sendJson(res, 200, await updateGroupRoom(db, roomId, auth.uid, title));
+          const updated = await updateGroupRoom(db, roomId, auth.uid, title);
+          wsGateway.broadcastRoom(roomId, {
+            type: 'room.updated',
+            room_id: roomId,
+            title: updated.title,
+          });
+          return sendJson(res, 200, updated);
         }
         if (method === 'DELETE') {
-          return sendJson(res, 200, await dissolveGroupRoom(db, roomId, auth.uid));
+          return sendJson(res, 200, await dissolveGroupRoom(db, roomId, auth.uid, avatarsDir));
         }
       }
 

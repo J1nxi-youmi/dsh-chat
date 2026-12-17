@@ -133,6 +133,14 @@ abstract class QingyuBackend {
   /// 修改群聊名称（群主/管理员）。
   Future<String> updateGroupTitle(String roomId, String title);
 
+  /// 上传更换群聊头像（群主/管理员），返回新的 avatar_url。
+  Future<String> uploadGroupAvatar({
+    required String roomId,
+    required List<int> bytes,
+    required String filename,
+    required String contentType,
+  });
+
   /// 解散群聊（仅群主）。
   Future<void> dissolveGroup(String roomId);
 

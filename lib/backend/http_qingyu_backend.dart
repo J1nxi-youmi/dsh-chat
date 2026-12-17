@@ -225,7 +225,8 @@ class HttpQingyuBackend implements QingyuBackend {
               }
             } else if (type == 'msg.new' ||
                 type == 'msg.revoke' ||
-                type == 'read.sync') {
+                type == 'read.sync' ||
+                type == 'room.updated') {
               _notify();
             }
           } catch (_) {}
@@ -1097,6 +1098,39 @@ class HttpQingyuBackend implements QingyuBackend {
       throw Exception(_extractError(resp, '修改成员角色失败'));
     }
     _notify();
+  }
+
+  @override
+  Future<String> uploadGroupAvatar({
+    required String roomId,
+    required List<int> bytes,
+    required String filename,
+    required String contentType,
+  }) async {
+    final headers = _headers(contentType: contentType)
+      ..['X-Filename'] = Uri.encodeComponent(filename);
+    final timeoutSeconds =
+        (60 + (bytes.length / (256 * 1024)).ceil()).clamp(60, 180).toInt();
+    final http.Response resp;
+    try {
+      resp = await _client
+          .post(
+            _endpoint('/api/rooms/${Uri.encodeComponent(roomId)}/avatar'),
+            headers: headers,
+            body: bytes,
+          )
+          .timeout(Duration(seconds: timeoutSeconds));
+    } on TimeoutException {
+      throw Exception('上传群头像超时，请检查网络或尝试换一张更小的图片');
+    }
+    if (resp.statusCode != 200) {
+      throw Exception(_extractError(resp, '上传群头像失败'));
+    }
+    final data =
+        jsonDecode(utf8.decode(resp.bodyBytes)) as Map<String, dynamic>;
+    final avatarUrl = (data['avatar_url'] ?? '').toString();
+    _notify();
+    return avatarUrl;
   }
 
   // ---- 设备管理 ----

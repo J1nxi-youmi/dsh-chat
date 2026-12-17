@@ -51,10 +51,26 @@ class _HomeShellState extends State<HomeShell> {
   String? _errorText;
 
   HostLocalCache get _cache => HostLocalCache(widget.backend.serverInfo.host);
+  String get _currentUid =>
+      widget.backend.currentSession?.uid ??
+      widget.backend.currentProfile?.uid ??
+      '';
 
   @override
   void initState() {
     super.initState();
+    // 首帧同步命中内存缓存（main 已预热磁盘会话列表），冷启动零转圈秒出消息列表。
+    if (_currentUid.isNotEmpty) {
+      final cached = _cache.getMemoryConversations(_currentUid);
+      if (cached != null && cached.isNotEmpty) {
+        _conversations = cached;
+        _loading = false;
+        _selectedId = cached.first.id;
+        for (final item in cached) {
+          _lastKnownSeq[item.id] = item.lastSeq;
+        }
+      }
+    }
     _loadInitial();
     _subscription = widget.backend.updates.listen((_) {
       _loadConversations(silent: true);
@@ -63,10 +79,40 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _loadInitial() async {
     _hiddenRoomIds = await _cache.loadHiddenRooms();
+    // 如果首帧未命中内存缓存（例如刚完成登录或切换账号），立即兜底读一次磁盘缓存。
+    if (_conversations.isEmpty && _currentUid.isNotEmpty) {
+      final disk = await _cache.loadCachedConversations(_currentUid);
+      if (mounted && disk.isNotEmpty) {
+        final visible =
+            disk.where((c) => !_hiddenRoomIds.contains(c.id)).toList();
+        setState(() {
+          _conversations = disk;
+          _loading = false;
+          _errorText = null;
+          _selectedId = visible.isNotEmpty ? visible.first.id : null;
+        });
+        for (final item in disk) {
+          _lastKnownSeq[item.id] = item.lastSeq;
+        }
+      }
+    } else if (mounted && _hiddenRoomIds.isNotEmpty) {
+      setState(() {});
+    }
+
+    // 并行静默拉取资料、最新会话与好友待审批数，绝不阻塞会话列表首屏显示。
+    unawaited(_refreshProfileSilently());
+    unawaited(_loadConversations(silent: _conversations.isNotEmpty));
+    unawaited(_refreshPendingFriendsSilently());
+  }
+
+  Future<void> _refreshProfileSilently() async {
     try {
       await widget.backend.fetchProfile();
+      if (mounted) setState(() {});
     } catch (_) {}
-    await _loadConversations();
+  }
+
+  Future<void> _refreshPendingFriendsSilently() async {
     try {
       final friends = await widget.backend.fetchFriends();
       if (mounted) {
@@ -112,7 +158,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Future<void> _loadConversations({bool silent = false}) async {
-    if (!silent) {
+    if (!silent && _conversations.isEmpty) {
       setState(() {
         _loading = true;
         _errorText = null;
@@ -134,6 +180,9 @@ class _HomeShellState extends State<HomeShell> {
       if (hiddenChanged) {
         unawaited(_cache.saveHiddenRooms(_hiddenRoomIds));
       }
+      if (_currentUid.isNotEmpty) {
+        unawaited(_cache.saveCachedConversations(_currentUid, list));
+      }
       final visible = list.where((c) => !_hiddenRoomIds.contains(c.id)).toList();
       setState(() {
         _conversations = list;
@@ -147,7 +196,10 @@ class _HomeShellState extends State<HomeShell> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _errorText = e.toString().replaceFirst('Exception: ', '');
+        // 已有本地缓存时静默保留缓存内容，不用报错页覆盖列表
+        if (_conversations.isEmpty) {
+          _errorText = e.toString().replaceFirst('Exception: ', '');
+        }
         _loading = false;
       });
     }

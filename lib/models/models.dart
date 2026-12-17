@@ -137,6 +137,45 @@ class Conversation {
       readSeq: readSeq ?? this.readSeq,
     );
   }
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+        'id': id,
+        'title': title,
+        'type': type.name,
+        'subtitle': subtitle,
+        'lastMessagePreview': lastMessagePreview,
+        'lastMessageAt': lastMessageAt.millisecondsSinceEpoch,
+        'unreadCount': unreadCount,
+        'avatarUrl': avatarUrl,
+        'peerUid': peerUid,
+        'myRole': myRole,
+        'lastSeq': lastSeq,
+        'readSeq': readSeq,
+      };
+
+  static Conversation? fromJson(dynamic raw) {
+    if (raw is! Map<String, dynamic>) return null;
+    final id = (raw['id'] ?? '').toString();
+    if (id.isEmpty) return null;
+    final typeRaw = (raw['type'] ?? '').toString();
+    final type =
+        typeRaw == 'group' ? ConversationType.group : ConversationType.dm;
+    final ts = (raw['lastMessageAt'] as num?)?.toInt() ?? 0;
+    return Conversation(
+      id: id,
+      title: (raw['title'] ?? id).toString(),
+      type: type,
+      subtitle: (raw['subtitle'] ?? '').toString(),
+      lastMessagePreview: (raw['lastMessagePreview'] ?? '').toString(),
+      lastMessageAt: DateTime.fromMillisecondsSinceEpoch(ts),
+      unreadCount: (raw['unreadCount'] as num?)?.toInt() ?? 0,
+      avatarUrl: raw['avatarUrl']?.toString(),
+      peerUid: (raw['peerUid'] as num?)?.toInt(),
+      myRole: (raw['myRole'] ?? 'member').toString(),
+      lastSeq: (raw['lastSeq'] as num?)?.toInt() ?? 0,
+      readSeq: (raw['readSeq'] as num?)?.toInt() ?? 0,
+    );
+  }
 }
 
 class MessageAttachment {

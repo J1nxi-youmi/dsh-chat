@@ -16,6 +16,7 @@ import 'services/handshake_service.dart';
 import 'services/host_local_cache.dart';
 import 'services/host_storage.dart';
 import 'theme/qingyu_theme.dart';
+import 'widgets/user_avatar.dart';
 
 const String kDefaultServerUrl = String.fromEnvironment(
   'SERVER_URL',
@@ -51,12 +52,17 @@ Future<void> main() async {
   final themeController = ThemeModeController(storage);
   await themeController.load();
 
-  // 冷启动秒进：在 runApp 前先读取上次已保存的服务器信息与登录凭证。
+  // 冷启动秒进：在 runApp 前先读取上次已保存的服务器信息、登录凭证与本地会话/头像缓存。
+  await AvatarDiskCache.init();
   final initialServerInfo = await storage.loadLastServerInfo();
   final initialLastServerUrl = await storage.loadLastServerUrl();
   final initialAuth = initialServerInfo != null
       ? await storage.loadAuth(initialServerInfo.host)
       : null;
+  if (initialServerInfo != null && initialAuth != null) {
+    await HostLocalCache(initialServerInfo.host)
+        .loadCachedConversations(initialAuth.uid);
+  }
 
   runApp(
     QingyuApp(

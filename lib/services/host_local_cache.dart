@@ -12,15 +12,63 @@ class HostLocalCache {
 
   static final Map<String, List<ChatMessage>> _memoryMessages =
       <String, List<ChatMessage>>{};
+  static final Map<String, List<Conversation>> _memoryConversations =
+      <String, List<Conversation>>{};
 
   static void clearMemoryCache() {
     _memoryMessages.clear();
+    _memoryConversations.clear();
   }
 
   String _ns(String key) => 'qy_host_${host.toLowerCase()}_$key';
 
+  String _convKey(String uid) => '${host.toLowerCase()}|$uid';
+
   String _msgKey(String uid, String roomId) =>
       '${host.toLowerCase()}|$uid|$roomId';
+
+  List<Conversation>? getMemoryConversations(String uid) {
+    final list = _memoryConversations[_convKey(uid)];
+    return list == null ? null : List<Conversation>.of(list);
+  }
+
+  void setMemoryConversations(String uid, List<Conversation> items) {
+    _memoryConversations[_convKey(uid)] = List<Conversation>.of(items);
+  }
+
+  Future<List<Conversation>> loadCachedConversations(String uid) async {
+    final mem = getMemoryConversations(uid);
+    if (mem != null) return mem;
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_ns('convs_$uid'));
+    if (raw == null || raw.isEmpty) return const <Conversation>[];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const <Conversation>[];
+      final parsed = decoded
+          .map(Conversation.fromJson)
+          .whereType<Conversation>()
+          .toList();
+      if (parsed.isNotEmpty) {
+        setMemoryConversations(uid, parsed);
+      }
+      return parsed;
+    } catch (_) {
+      return const <Conversation>[];
+    }
+  }
+
+  Future<void> saveCachedConversations(
+    String uid,
+    List<Conversation> items,
+  ) async {
+    setMemoryConversations(uid, items);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _ns('convs_$uid'),
+      jsonEncode(items.map((c) => c.toJson()).toList()),
+    );
+  }
 
   List<ChatMessage>? getMemoryMessages(String uid, String roomId) {
     final list = _memoryMessages[_msgKey(uid, roomId)];

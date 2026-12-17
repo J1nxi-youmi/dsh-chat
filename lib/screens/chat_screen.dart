@@ -1110,21 +1110,53 @@ class _ChatPaneState extends State<ChatPane> {
               child: Column(
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+                    padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
                     child: Row(
                       children: [
-                        for (final item in <(int, String)>[(0, '常用 Emoji'), (1, '最近'), (2, '我的表情')])
-                          Padding(
-                            padding: const EdgeInsets.only(right: 6),
-                            child: ChoiceChip(
-                              label: Text(item.$2),
-                              selected: tab == item.$1,
-                              onSelected: (_) => setLocal(() => tab = item.$1),
+                        Expanded(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                for (final item in <(int, String)>[
+                                  (0, 'Emoji'),
+                                  (1, '最近'),
+                                  (2, '我的表情'),
+                                ])
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: ChoiceChip(
+                                      showCheckmark: false,
+                                      visualDensity: VisualDensity.compact,
+                                      materialTapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      labelPadding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                      label: Text(
+                                        item.$2,
+                                        style: const TextStyle(fontSize: 13),
+                                      ),
+                                      selected: tab == item.$1,
+                                      onSelected: (_) =>
+                                          setLocal(() => tab = item.$1),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
-                        const Spacer(),
-                        if (tab == 2)
+                        ),
+                        if (tab == 2) ...[
+                          const SizedBox(width: 6),
                           TextButton.icon(
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
                             onPressed: () async {
                               final files = await FilePicker.pickFiles(
                                 type: FileType.image,
@@ -1135,16 +1167,18 @@ class _ChatPaneState extends State<ChatPane> {
                               if (path == null || path.isEmpty) return;
                               final bytes = await File(path).readAsBytes();
                               if (bytes.isEmpty ||
-                                  bytes.length > 5 * 1024 * 1024) {
-                                _toast('图片太大，换张小一点的');
+                                  bytes.length > 10 * 1024 * 1024) {
+                                _toast('图片不能超过 10MB，请换一张');
                                 return;
                               }
                               final lower = f.name.toLowerCase();
                               final ct = lower.endsWith('.png')
                                   ? 'image/png'
-                                  : lower.endsWith('.webp')
-                                      ? 'image/webp'
-                                      : 'image/jpeg';
+                                  : lower.endsWith('.gif')
+                                      ? 'image/gif'
+                                      : lower.endsWith('.webp')
+                                          ? 'image/webp'
+                                          : 'image/jpeg';
                               try {
                                 final att = await widget.backend.uploadMedia(
                                   bytes: bytes,
@@ -1170,9 +1204,13 @@ class _ChatPaneState extends State<ChatPane> {
                                     .replaceFirst('Exception: ', ''));
                               }
                             },
-                            icon: const Icon(Icons.add, size: 18),
-                            label: const Text('添加'),
+                            icon: const Icon(Icons.add_rounded, size: 17),
+                            label: const Text(
+                              '添加',
+                              style: TextStyle(fontSize: 13),
+                            ),
                           ),
+                        ],
                       ],
                     ),
                   ),

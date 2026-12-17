@@ -220,6 +220,22 @@ export function assertRoomMember(db: DatabaseSync, roomId: string, uid: number):
   return row;
 }
 
+function formatAttachmentsPreview(rawJson: string): string {
+  try {
+    const parsed = JSON.parse(rawJson);
+    if (!Array.isArray(parsed) || parsed.length === 0) return '[附件]';
+    const first = parsed[0] as { kind?: unknown; name?: unknown } | null;
+    const kind = String(first?.kind ?? '').toLowerCase();
+    const name = String(first?.name ?? '').trim();
+    if (kind === 'image') return '[图片]';
+    if (kind === 'voice') return '[语音]';
+    if (kind === 'file') return name ? `[文件] ${name}` : '[文件]';
+  } catch {
+    // 异常 JSON 退回默认文案
+  }
+  return '[附件]';
+}
+
 export function listUserRooms(db: DatabaseSync, uid: number, avatarsDir?: string) {
   const rows = db
     .prepare(`
@@ -284,7 +300,7 @@ export function listUserRooms(db: DatabaseSync, uid: number, avatarsDir?: string
         } else if (row.last_text && row.last_text.trim()) {
           lastPreview = row.last_text;
         } else if (row.last_attachments_json && row.last_attachments_json !== '[]') {
-          lastPreview = '[附件]';
+          lastPreview = formatAttachmentsPreview(row.last_attachments_json);
         }
       }
 

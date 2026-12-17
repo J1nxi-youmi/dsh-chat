@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:just_audio/just_audio.dart';
 
 import '../services/voice_playback.dart';
 import '../theme/qingyu_theme.dart';
@@ -28,7 +29,7 @@ class VoiceBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final fg = mine ? Haiwu.mineText(context) : Haiwu.textPrimary(context);
     final dur = seconds <= 0 ? 1.0 : seconds;
-    final width = (92 + dur * 2.4).clamp(92.0, 210.0);
+    final width = (98 + dur * 2.4).clamp(98.0, 210.0).toDouble();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -40,48 +41,58 @@ class VoiceBubble extends StatelessWidget {
             valueListenable: VoicePlayback.instance.currentId,
             builder: (context, current, _) {
               final active = current == mediaId;
-              return StreamBuilder<Duration>(
-                stream: VoicePlayback.instance.player.positionStream,
-                initialData: Duration.zero,
-                builder: (context, snapshot) {
-                  final pos = active ? snapshot.data ?? Duration.zero : Duration.zero;
-                  final progress =
-                      (pos.inMilliseconds / (dur * 1000)).clamp(0.0, 1.0);
-                  final playing = active &&
-                      VoicePlayback.instance.player.playerState.playing;
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () =>
-                        VoicePlayback.instance.toggle(mediaId, url),
-                    child: Row(
-                      children: [
-                        Icon(
-                          playing
-                              ? Icons.pause_circle_filled_rounded
-                              : Icons.play_circle_fill_rounded,
-                          size: 22,
-                          color: fg,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: SizedBox(
-                            height: 20,
-                            child: CustomPaint(
-                              painter: _WavePainter(
-                                progress: progress,
-                                active: fg,
-                                inactive: fg.withValues(alpha: 0.35),
+              return StreamBuilder<PlayerState>(
+                stream: VoicePlayback.instance.player.playerStateStream,
+                initialData: VoicePlayback.instance.player.playerState,
+                builder: (context, stateSnap) {
+                  final pState = stateSnap.data;
+                  final completed =
+                      pState?.processingState == ProcessingState.completed;
+                  final playing = active && (pState?.playing == true) && !completed;
+                  return StreamBuilder<Duration>(
+                    stream: VoicePlayback.instance.player.positionStream,
+                    initialData: Duration.zero,
+                    builder: (context, snapshot) {
+                      final pos = (active && !completed)
+                          ? (snapshot.data ?? Duration.zero)
+                          : Duration.zero;
+                      final progress =
+                          (pos.inMilliseconds / (dur * 1000)).clamp(0.0, 1.0).toDouble();
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () =>
+                            VoicePlayback.instance.toggle(mediaId, url),
+                        child: Row(
+                          children: [
+                            Icon(
+                              playing
+                                  ? Icons.pause_circle_filled_rounded
+                                  : Icons.play_circle_fill_rounded,
+                              size: 22,
+                              color: fg,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: SizedBox(
+                                height: 20,
+                                child: CustomPaint(
+                                  painter: _WavePainter(
+                                    progress: progress,
+                                    active: fg,
+                                    inactive: fg.withValues(alpha: 0.35),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '${dur.round()}"',
+                              style: TextStyle(fontSize: 11.5, color: fg),
+                            ),
+                          ],
                         ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '${dur.round()}"',
-                          style: TextStyle(fontSize: 11.5, color: fg),
-                        ),
-                      ],
-                    ),
+                      );
+                    },
                   );
                 },
               );
@@ -102,17 +113,35 @@ class VoiceBubble extends StatelessWidget {
             ),
           ),
         ] else if (onTranscribe != null) ...[
-          const SizedBox(height: 2),
+          const SizedBox(height: 6),
+          Container(
+            width: width,
+            height: 0.5,
+            color: fg.withValues(alpha: 0.14),
+          ),
+          const SizedBox(height: 4),
           InkWell(
+            borderRadius: BorderRadius.circular(6),
             onTap: transcribing ? null : onTranscribe,
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 3),
-              child: Text(
-                transcribing ? '转写中…' : '转文字',
-                style: TextStyle(
-                  fontSize: 11.5,
-                  color: fg.withValues(alpha: 0.75),
-                ),
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.text_fields_rounded,
+                    size: 13,
+                    color: fg.withValues(alpha: 0.72),
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    transcribing ? '转写中…' : '转文字',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: fg.withValues(alpha: 0.78),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

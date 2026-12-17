@@ -974,48 +974,113 @@ class _ChatPaneState extends State<ChatPane> {
     }
   }
 
-  void _openImageViewer(String url) {
+  void _openImageViewer(String url, {String? name, String? mime}) {
+    var saving = false;
     showDialog<void>(
       context: context,
-      barrierColor: Colors.black87,
-      builder: (ctx) => Dialog.fullscreen(
-        backgroundColor: Colors.black,
-        child: Stack(
-          children: [
-            Center(
-              child: InteractiveViewer(
-                minScale: 0.6,
-                maxScale: 4,
-                child: Image.network(url),
-              ),
-            ),
-            Positioned(
-              top: 40,
-              right: 16,
-              child: IconButton.filledTonal(
-                onPressed: () => Navigator.of(ctx).pop(),
-                icon: const Icon(Icons.close_rounded),
-              ),
-            ),
-            Positioned(
-              bottom: 40,
-              left: 0,
-              right: 0,
-              child: Center(
-                child: TextButton.icon(
-                  onPressed: () {
-                    final uri = Uri.tryParse(url);
-                    if (uri != null) {
-                      launchUrl(uri, mode: LaunchMode.externalApplication);
-                    }
-                  },
-                  icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                  label: const Text('用浏览器打开'),
-                  style: TextButton.styleFrom(foregroundColor: Colors.white),
+      barrierColor: Colors.black,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Dialog.fullscreen(
+          backgroundColor: Colors.black,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: () => Navigator.of(ctx).pop(),
+                  child: Center(
+                    child: InteractiveViewer(
+                      minScale: 0.6,
+                      maxScale: 4,
+                      child: Image.network(
+                        url,
+                        fit: BoxFit.contain,
+                        loadingBuilder: (_, child, progress) {
+                          if (progress == null) return child;
+                          return const Center(
+                            child: CircularProgressIndicator(
+                              color: Colors.white70,
+                              strokeWidth: 2.2,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ),
-          ],
+              Positioned(
+                top: MediaQuery.paddingOf(ctx).top + 12,
+                right: 16,
+                child: IconButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.16),
+                    foregroundColor: Colors.white,
+                  ),
+                  icon: const Icon(Icons.close_rounded, size: 22),
+                  tooltip: '关闭',
+                ),
+              ),
+              Positioned(
+                bottom: MediaQuery.paddingOf(ctx).bottom + 28,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: FilledButton.icon(
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            setModalState(() => saving = true);
+                            try {
+                              final fallbackName = (name != null &&
+                                      name.trim().isNotEmpty)
+                                  ? name.trim()
+                                  : 'qingyu_${DateTime.now().millisecondsSinceEpoch}.jpg';
+                              final result = await ChatFileActions.save(
+                                url,
+                                fallbackName,
+                                mime ?? 'image/jpeg',
+                              );
+                              _toast(result);
+                            } catch (e) {
+                              _toast(e.toString().replaceFirst('Exception: ', ''));
+                            } finally {
+                              if (ctx.mounted) {
+                                setModalState(() => saving = false);
+                              }
+                            }
+                          },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white.withValues(alpha: 0.16),
+                      foregroundColor: Colors.white,
+                      disabledBackgroundColor:
+                          Colors.white.withValues(alpha: 0.10),
+                      disabledForegroundColor: Colors.white70,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 11,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                    ),
+                    icon: saving
+                        ? const SizedBox(
+                            width: 15,
+                            height: 15,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.download_rounded, size: 18),
+                    label: Text(saving ? '正在保存...' : '保存图片'),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1532,7 +1597,7 @@ class _ChatPaneState extends State<ChatPane> {
                       ),
                       Text(
                         _isBotPeer
-                            ? 'DSH · 在线'
+                            ? '机器人 · 在线'
                             : (_isGroup
                                 ? (_groupMembers.isNotEmpty
                                     ? '群聊 · ${_groupMembers.length} 人'
@@ -2046,7 +2111,11 @@ class _ChatPaneState extends State<ChatPane> {
     switch (att.kind) {
       case 'image':
         return GestureDetector(
-          onTap: () => _openImageViewer(url),
+          onTap: () => _openImageViewer(
+            url,
+            name: att.name,
+            mime: att.mime,
+          ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(10),
             child: Image.network(

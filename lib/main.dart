@@ -40,8 +40,9 @@ Future<void> main() async {
       ? await storage.loadAuth(initialServerInfo.host)
       : null;
   if (initialServerInfo != null && initialAuth != null) {
-    await HostLocalCache(initialServerInfo.host)
-        .loadCachedConversations(initialAuth.uid);
+    final cache = HostLocalCache(initialServerInfo.host);
+    await cache.loadCachedConversations(initialAuth.uid);
+    await cache.loadRemarks(initialAuth.uid);
   }
 
   runApp(

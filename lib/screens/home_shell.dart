@@ -56,9 +56,29 @@ class _HomeShellState extends State<HomeShell> {
       widget.backend.currentProfile?.uid ??
       '';
 
+  String _convDisplayTitle(Conversation conv) {
+    if (_currentUid.isEmpty) return conv.title;
+    if (conv.type == ConversationType.group) {
+      return _cache.resolveGroupDisplayName(_currentUid, conv.id, conv.title);
+    }
+    if (conv.peerUid != null) {
+      return _cache.resolveUserDisplayName(
+        _currentUid,
+        '${conv.peerUid}',
+        conv.title,
+      );
+    }
+    return conv.title;
+  }
+
+  void _onRemarksChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    HostLocalCache.remarksVersion.addListener(_onRemarksChanged);
     // 首帧同步命中内存缓存（main 已预热磁盘会话列表），冷启动零转圈秒出消息列表。
     if (_currentUid.isNotEmpty) {
       final cached = _cache.getMemoryConversations(_currentUid);
@@ -79,6 +99,9 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _loadInitial() async {
     _hiddenRoomIds = await _cache.loadHiddenRooms();
+    if (_currentUid.isNotEmpty) {
+      await _cache.loadRemarks(_currentUid);
+    }
     // 如果首帧未命中内存缓存（例如刚完成登录或切换账号），立即兜底读一次磁盘缓存。
     if (_conversations.isEmpty && _currentUid.isNotEmpty) {
       final disk = await _cache.loadCachedConversations(_currentUid);
@@ -152,6 +175,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
+    HostLocalCache.remarksVersion.removeListener(_onRemarksChanged);
     _subscription?.cancel();
     _roomSearchController.dispose();
     super.dispose();
@@ -280,7 +304,8 @@ class _HomeShellState extends State<HomeShell> {
       .where((c) {
         final q = _roomQuery.trim().toLowerCase();
         if (q.isEmpty) return true;
-        return c.title.toLowerCase().contains(q);
+        final display = _convDisplayTitle(c).toLowerCase();
+        return display.contains(q) || c.title.toLowerCase().contains(q);
       })
       .toList();
 
@@ -692,7 +717,7 @@ class _HomeShellState extends State<HomeShell> {
                               children: [
                                 Flexible(
                                   child: Text(
-                                    conv.title,
+                                    _convDisplayTitle(conv),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(

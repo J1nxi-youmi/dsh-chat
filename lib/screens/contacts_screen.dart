@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../backend/qingyu_backend.dart';
 import '../models/models.dart';
+import '../services/host_local_cache.dart';
 import '../theme/qingyu_theme.dart';
 import '../widgets/haiwu_atoms.dart';
 import '../widgets/user_avatar.dart';
@@ -283,14 +284,23 @@ class _ContactsViewState extends State<ContactsView> {
   bool _loading = true;
   String? _error;
 
+  HostLocalCache get _cache => HostLocalCache(widget.backend.serverInfo.host);
+  String get _myUid => widget.backend.currentSession?.uid ?? '';
+
+  void _onRemarksChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    HostLocalCache.remarksVersion.addListener(_onRemarksChanged);
     _loadFriends();
   }
 
   @override
   void dispose() {
+    HostLocalCache.remarksVersion.removeListener(_onRemarksChanged);
     _searchController.dispose();
     super.dispose();
   }
@@ -317,12 +327,20 @@ class _ContactsViewState extends State<ContactsView> {
   bool _isBotUser(UserProfile u) =>
       u.role == 'bot' || (int.tryParse(u.uid) ?? 0) >= 90001;
 
+  String _friendDisplayName(UserProfile u) =>
+      _cache.resolveUserDisplayName(_myUid, u.uid, u.displayName);
+
+  String _groupDisplayName(Conversation g) =>
+      _cache.resolveGroupDisplayName(_myUid, g.id, g.title);
+
   List<UserProfile> get _friends {
     final q = _query.trim().toLowerCase();
     return _overview.friends.where((f) {
       if (_isBotUser(f)) return false;
       if (q.isEmpty) return true;
-      return f.displayName.toLowerCase().contains(q) || f.uid.contains(q);
+      return _friendDisplayName(f).toLowerCase().contains(q) ||
+          f.displayName.toLowerCase().contains(q) ||
+          f.uid.contains(q);
     }).toList();
   }
 
@@ -331,7 +349,9 @@ class _ContactsViewState extends State<ContactsView> {
     return _overview.friends.where((f) {
       if (!_isBotUser(f)) return false;
       if (q.isEmpty) return true;
-      return f.displayName.toLowerCase().contains(q) || f.uid.contains(q);
+      return _friendDisplayName(f).toLowerCase().contains(q) ||
+          f.displayName.toLowerCase().contains(q) ||
+          f.uid.contains(q);
     }).toList();
   }
 
@@ -339,7 +359,8 @@ class _ContactsViewState extends State<ContactsView> {
     final q = _query.trim().toLowerCase();
     return widget.groups.where((g) {
       if (q.isEmpty) return true;
-      return g.title.toLowerCase().contains(q);
+      return _groupDisplayName(g).toLowerCase().contains(q) ||
+          g.title.toLowerCase().contains(q);
     }).toList();
   }
 
@@ -662,18 +683,22 @@ class _ContactsViewState extends State<ContactsView> {
                 ],
               ),
               const SizedBox(width: 12),
-              Text(
-                f.displayName,
-                style: TextStyle(
-                  fontSize: 15,
-                  color: Haiwu.textPrimary(context),
+              Flexible(
+                child: Text(
+                  _friendDisplayName(f),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    color: Haiwu.textPrimary(context),
+                  ),
                 ),
               ),
               if (f.role == 'bot') ...[
                 const SizedBox(width: 6),
                 const BotBadge(dense: true),
               ],
-              const Spacer(),
+              const SizedBox(width: 8),
             ],
           ),
         ),
@@ -698,7 +723,7 @@ class _ContactsViewState extends State<ContactsView> {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  g.title,
+                  _groupDisplayName(g),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
@@ -16,11 +17,23 @@ class HostLocalCache {
       <String, List<Conversation>>{};
   static final Map<String, List<RoomMember>> _memoryRoomMembers =
       <String, List<RoomMember>>{};
+  static final Map<String, Map<String, String>> _memoryUserRemarks =
+      <String, Map<String, String>>{};
+  static final Map<String, Map<String, String>> _memoryGroupRemarks =
+      <String, Map<String, String>>{};
+  static final Map<String, Map<String, String>> _memoryGroupSelfNicknames =
+      <String, Map<String, String>>{};
+
+  /// 任意好友备注、群聊备注或本群昵称变更时递增，供消息页/联系人/聊天页实时刷新。
+  static final ValueNotifier<int> remarksVersion = ValueNotifier<int>(0);
 
   static void clearMemoryCache() {
     _memoryMessages.clear();
     _memoryConversations.clear();
     _memoryRoomMembers.clear();
+    _memoryUserRemarks.clear();
+    _memoryGroupRemarks.clear();
+    _memoryGroupSelfNicknames.clear();
   }
 
   String _ns(String key) => 'qy_host_${host.toLowerCase()}_$key';
@@ -31,6 +44,138 @@ class HostLocalCache {
 
   String _msgKey(String uid, String roomId) =>
       '${host.toLowerCase()}|$uid|$roomId';
+
+  Future<void> loadRemarks(String myUid) async {
+    if (myUid.isEmpty) return;
+    final key = _convKey(myUid);
+    final prefs = await SharedPreferences.getInstance();
+    _memoryUserRemarks[key] = _decodeStringMap(
+      prefs.getString(_ns('user_remarks_$myUid')),
+    );
+    _memoryGroupRemarks[key] = _decodeStringMap(
+      prefs.getString(_ns('group_remarks_$myUid')),
+    );
+    _memoryGroupSelfNicknames[key] = _decodeStringMap(
+      prefs.getString(_ns('group_self_nicks_$myUid')),
+    );
+    remarksVersion.value++;
+  }
+
+  Map<String, String> _decodeStringMap(String? raw) {
+    if (raw == null || raw.isEmpty) return <String, String>{};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return <String, String>{};
+      final out = <String, String>{};
+      decoded.forEach((k, v) {
+        final ks = k.toString().trim();
+        final vs = v?.toString().trim() ?? '';
+        if (ks.isNotEmpty && vs.isNotEmpty) out[ks] = vs;
+      });
+      return out;
+    } catch (_) {
+      return <String, String>{};
+    }
+  }
+
+  String? getUserRemark(String myUid, String targetUid) {
+    final val = _memoryUserRemarks[_convKey(myUid)]?[targetUid]?.trim();
+    return (val == null || val.isEmpty) ? null : val;
+  }
+
+  String resolveUserDisplayName(
+    String myUid,
+    String targetUid,
+    String originalName,
+  ) {
+    final remark = getUserRemark(myUid, targetUid);
+    return remark ?? originalName;
+  }
+
+  Future<void> saveUserRemark(
+    String myUid,
+    String targetUid,
+    String? remark,
+  ) async {
+    if (myUid.isEmpty || targetUid.isEmpty) return;
+    final key = _convKey(myUid);
+    final map = Map<String, String>.of(
+      _memoryUserRemarks[key] ?? const <String, String>{},
+    );
+    final trimmed = remark?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      map.remove(targetUid);
+    } else {
+      map[targetUid] = trimmed;
+    }
+    _memoryUserRemarks[key] = map;
+    remarksVersion.value++;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_ns('user_remarks_$myUid'), jsonEncode(map));
+  }
+
+  String? getGroupRemark(String myUid, String roomId) {
+    final val = _memoryGroupRemarks[_convKey(myUid)]?[roomId]?.trim();
+    return (val == null || val.isEmpty) ? null : val;
+  }
+
+  String resolveGroupDisplayName(
+    String myUid,
+    String roomId,
+    String originalTitle,
+  ) {
+    final remark = getGroupRemark(myUid, roomId);
+    return remark ?? originalTitle;
+  }
+
+  Future<void> saveGroupRemark(
+    String myUid,
+    String roomId,
+    String? remark,
+  ) async {
+    if (myUid.isEmpty || roomId.isEmpty) return;
+    final key = _convKey(myUid);
+    final map = Map<String, String>.of(
+      _memoryGroupRemarks[key] ?? const <String, String>{},
+    );
+    final trimmed = remark?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      map.remove(roomId);
+    } else {
+      map[roomId] = trimmed;
+    }
+    _memoryGroupRemarks[key] = map;
+    remarksVersion.value++;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_ns('group_remarks_$myUid'), jsonEncode(map));
+  }
+
+  String? getGroupSelfNickname(String myUid, String roomId) {
+    final val = _memoryGroupSelfNicknames[_convKey(myUid)]?[roomId]?.trim();
+    return (val == null || val.isEmpty) ? null : val;
+  }
+
+  Future<void> saveGroupSelfNickname(
+    String myUid,
+    String roomId,
+    String? nickname,
+  ) async {
+    if (myUid.isEmpty || roomId.isEmpty) return;
+    final key = _convKey(myUid);
+    final map = Map<String, String>.of(
+      _memoryGroupSelfNicknames[key] ?? const <String, String>{},
+    );
+    final trimmed = nickname?.trim() ?? '';
+    if (trimmed.isEmpty) {
+      map.remove(roomId);
+    } else {
+      map[roomId] = trimmed;
+    }
+    _memoryGroupSelfNicknames[key] = map;
+    remarksVersion.value++;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_ns('group_self_nicks_$myUid'), jsonEncode(map));
+  }
 
   List<RoomMember>? getMemoryRoomMembers(String roomId) {
     final list = _memoryRoomMembers[_membersKey(roomId)];

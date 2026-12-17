@@ -58,6 +58,14 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
   int get _myUid =>
       int.tryParse(widget.backend.currentSession?.uid ?? '') ?? 0;
 
+  String get _myUidStr => widget.backend.currentSession?.uid ?? '';
+
+  String? get _groupRemark =>
+      _cache.getGroupRemark(_myUidStr, widget.conversation.id);
+
+  String? get _selfGroupNickname =>
+      _cache.getGroupSelfNickname(_myUidStr, widget.conversation.id);
+
   String get _myRole {
     for (final m in _members) {
       if (m.uid == _myUid) return m.role;
@@ -247,6 +255,94 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
   void _toast(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _editGroupRemark() async {
+    final current = _groupRemark ?? '';
+    final ctrl = TextEditingController(text: current);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('设置群聊备注'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLength: 32,
+          decoration: InputDecoration(
+            labelText: '群聊备注（仅自己可见）',
+            hintText: '留空恢复原群名（$_title）',
+            isDense: true,
+          ),
+        ),
+        actions: [
+          if (current.isNotEmpty)
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(''),
+              child: const Text('清空备注'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (result == null) return;
+    await _cache.saveGroupRemark(_myUidStr, widget.conversation.id, result);
+    if (!mounted) return;
+    setState(() {});
+    _toast(result.isEmpty ? '已清空群聊备注' : '群聊备注已保存');
+  }
+
+  Future<void> _editSelfGroupNickname() async {
+    final current = _selfGroupNickname ?? '';
+    final ctrl = TextEditingController(text: current);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('我在本群的昵称'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLength: 32,
+          decoration: const InputDecoration(
+            labelText: '本群昵称',
+            hintText: '留空恢复账号默认昵称',
+            isDense: true,
+          ),
+        ),
+        actions: [
+          if (current.isNotEmpty)
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(''),
+              child: const Text('恢复默认'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (result == null) return;
+    await _cache.saveGroupSelfNickname(
+      _myUidStr,
+      widget.conversation.id,
+      result,
+    );
+    if (!mounted) return;
+    setState(() {});
+    _toast(result.isEmpty ? '已恢复默认昵称' : '本群昵称已保存');
   }
 
   Future<void> _renameGroup() async {
@@ -978,6 +1074,22 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
                   showArrow: _isAdminOrOwner,
                   onTap: _isAdminOrOwner ? _renameGroup : null,
                 ),
+                Container(height: 0.5, color: divider),
+                _infoRow(
+                  context,
+                  title: '群聊备注',
+                  value: _groupRemark ?? '未设置',
+                  showArrow: true,
+                  onTap: _editGroupRemark,
+                ),
+                Container(height: 0.5, color: divider),
+                _infoRow(
+                  context,
+                  title: '我在本群的昵称',
+                  value: _selfGroupNickname ?? '未设置',
+                  showArrow: true,
+                  onTap: _editSelfGroupNickname,
+                ),
                       Container(height: 0.5, color: divider),
                       _infoRow(
                         context,
@@ -1107,6 +1219,9 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
 
   Widget _memberGridTile(BuildContext context, RoomMember m) {
     final avatarUrl = widget.backend.resolveMediaUrl(m.avatarUrl);
+    final displayName = m.uid == _myUid
+        ? (_selfGroupNickname ?? m.nickname)
+        : _cache.resolveUserDisplayName(_myUidStr, '${m.uid}', m.nickname);
     final badgeText = m.role == 'owner'
         ? '群主'
         : m.role == 'admin'
@@ -1123,22 +1238,10 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
             Stack(
               clipBehavior: Clip.none,
               children: [
-                ClipRRect(
+                QingyuAvatar(
+                  imageUrl: avatarUrl,
+                  size: 48,
                   borderRadius: BorderRadius.circular(12),
-                  child: SizedBox(
-                    width: 48,
-                    height: 48,
-                    child: avatarUrl != null && avatarUrl.isNotEmpty
-                        ? Image.network(
-                            avatarUrl,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => Image.asset(
-                              'assets/avatar.png',
-                              fit: BoxFit.cover,
-                            ),
-                          )
-                        : Image.asset('assets/avatar.png', fit: BoxFit.cover),
-                  ),
                 ),
                 if (badgeText != null)
                   Positioned(
@@ -1171,7 +1274,7 @@ class _GroupDetailScreenState extends State<GroupDetailScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              m.nickname,
+              displayName,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,

@@ -126,12 +126,14 @@ class QingyuAvatar extends StatefulWidget {
     this.previewBytes,
     this.size = 44,
     this.isGroup = false,
+    this.borderRadius,
   });
 
   final String? imageUrl;
   final Uint8List? previewBytes;
   final double size;
   final bool isGroup;
+  final BorderRadius? borderRadius;
 
   @override
   State<QingyuAvatar> createState() => _QingyuAvatarState();
@@ -235,9 +237,11 @@ class _QingyuAvatarState extends State<QingyuAvatar> {
       child = _fallbackAsset(colors);
     }
 
-    return ClipOval(
-      child: SizedBox(width: size, height: size, child: child),
-    );
+    final content = SizedBox(width: size, height: size, child: child);
+    if (widget.borderRadius != null) {
+      return ClipRRect(borderRadius: widget.borderRadius!, child: content);
+    }
+    return ClipOval(child: content);
   }
 
   Widget _loadingPlaceholder(ColorScheme colors) {

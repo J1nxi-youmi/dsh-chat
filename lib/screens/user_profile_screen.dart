@@ -3,8 +3,11 @@ import 'package:flutter/services.dart';
 
 import '../backend/qingyu_backend.dart';
 import '../models/models.dart';
+import '../services/file_actions.dart';
+import '../services/host_local_cache.dart';
 import '../theme/qingyu_theme.dart';
 import '../widgets/haiwu_atoms.dart';
+import '../widgets/user_avatar.dart';
 
 /// 全屏用户/好友/机器人资料页（对齐微信极简分组风格 + 海雾青屿深浅适配）。
 class UserProfileScreen extends StatefulWidget {
@@ -43,6 +46,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   int get _myUid =>
       int.tryParse(widget.backend.currentSession?.uid ?? '') ?? 0;
 
+  String get _myUidStr => widget.backend.currentSession?.uid ?? '';
+
+  HostLocalCache get _cache => HostLocalCache(widget.backend.serverInfo.host);
+
   bool get _isSelf => widget.uid == _myUid;
 
   bool get _isBot =>
@@ -53,7 +60,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
       (_user?.friendshipStatus ?? widget.initialUser?.friendshipStatus) ==
       'accepted';
 
-  String get _displayName {
+  String? get _remark =>
+      _isSelf ? null : _cache.getUserRemark(_myUidStr, '${widget.uid}');
+
+  String get _originalName {
     final u = _user ?? widget.initialUser;
     if (u != null && u.displayName.isNotEmpty) return u.displayName;
     if (widget.fallbackName != null && widget.fallbackName!.trim().isNotEmpty) {
@@ -61,6 +71,8 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     }
     return 'UID ${widget.uid}';
   }
+
+  String get _displayName => _remark ?? _originalName;
 
   String? get _avatarRaw =>
       _user?.avatarUrl ?? widget.initialUser?.avatarUrl ?? widget.fallbackAvatar;
@@ -169,70 +181,130 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   }
 
   void _openAvatarPreview(String url) {
+    var saving = false;
     showDialog<void>(
       context: context,
-      barrierColor: Colors.black87,
-      builder: (ctx) => Dialog.fullscreen(
-        backgroundColor: Colors.black,
-        child: Stack(
-          children: [
-            Center(
-              child: InteractiveViewer(
-                minScale: 0.6,
-                maxScale: 4,
-                child: Image.network(url),
+      barrierColor: Colors.black,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Dialog.fullscreen(
+          backgroundColor: Colors.black,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: () => Navigator.of(ctx).pop(),
+                  child: Center(
+                    child: InteractiveViewer(
+                      minScale: 0.6,
+                      maxScale: 4,
+                      child: Image.network(url, fit: BoxFit.contain),
+                    ),
+                  ),
+                ),
               ),
-            ),
-            Positioned(
-              top: 40,
-              right: 16,
-              child: IconButton.filledTonal(
-                onPressed: () => Navigator.of(ctx).pop(),
-                icon: const Icon(Icons.close_rounded),
+              Positioned(
+                top: MediaQuery.paddingOf(ctx).top + 12,
+                right: 16,
+                child: IconButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.16),
+                    foregroundColor: Colors.white,
+                  ),
+                  icon: const Icon(Icons.close_rounded, size: 22),
+                  tooltip: '关闭',
+                ),
               ),
-            ),
-          ],
+              Positioned(
+                bottom: MediaQuery.paddingOf(ctx).bottom + 28,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: FilledButton.icon(
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            setModalState(() => saving = true);
+                            try {
+                              final result = await ChatFileActions.save(
+                                url,
+                                'avatar_${widget.uid}.jpg',
+                                'image/jpeg',
+                              );
+                              _toast(result);
+                            } catch (e) {
+                              _toast(e.toString().replaceFirst('Exception: ', ''));
+                            } finally {
+                              if (ctx.mounted) {
+                                setModalState(() => saving = false);
+                              }
+                            }
+                          },
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white.withValues(alpha: 0.16),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 11,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                    ),
+                    icon: const Icon(Icons.download_rounded, size: 18),
+                    label: Text(saving ? '正在保存...' : '保存头像'),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Future<void> _openMoreSheet() async {
-    await showModalBottomSheet<void>(
+  Future<void> _editRemark() async {
+    if (_isSelf) return;
+    final current = _remark ?? '';
+    final ctrl = TextEditingController(text: current);
+    final result = await showDialog<String>(
       context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.copy_rounded),
-              title: Text('复制 UID（${widget.uid}）'),
-              onTap: () {
-                Navigator.of(ctx).pop();
-                _copyUid();
-              },
-            ),
-            if (_isFriend && !_isSelf)
-              ListTile(
-                leading: Icon(
-                  Icons.person_remove_outlined,
-                  color: Theme.of(ctx).colorScheme.error,
-                ),
-                title: Text(
-                  '删除好友',
-                  style: TextStyle(color: Theme.of(ctx).colorScheme.error),
-                ),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  _deleteFriend();
-                },
-              ),
-            const SizedBox(height: 8),
-          ],
+      builder: (ctx) => AlertDialog(
+        title: const Text('设置备注名'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLength: 32,
+          decoration: InputDecoration(
+            labelText: '备注',
+            hintText: '留空恢复原昵称（$_originalName）',
+            isDense: true,
+          ),
         ),
+        actions: [
+          if (current.isNotEmpty)
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(''),
+              child: const Text('清空备注'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(ctrl.text.trim()),
+            child: const Text('保存'),
+          ),
+        ],
       ),
     );
+    ctrl.dispose();
+    if (result == null) return;
+    await _cache.saveUserRemark(_myUidStr, '${widget.uid}', result);
+    if (!mounted) return;
+    setState(() {});
+    _toast(result.isEmpty ? '已清空备注' : '备注已保存');
   }
 
   String _formatDate(DateTime? dt) {
@@ -264,17 +336,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
           onPressed: () => Navigator.of(context).maybePop(),
           icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19),
         ),
-        actions: [
-          IconButton(
-            tooltip: '更多',
-            onPressed: _openMoreSheet,
-            icon: const Icon(Icons.more_horiz_rounded, size: 24),
-          ),
-        ],
       ),
       body: ListView(
         children: [
-          // 顶部主信息块（圆角方形大头像 + 昵称 + UID + 状态）
+          // 顶部主信息块（圆角方形大头像 + 备注/昵称 + UID + 状态）
           Container(
             color: surface,
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
@@ -285,25 +350,10 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                   onTap: avatarUrl != null && avatarUrl.isNotEmpty
                       ? () => _openAvatarPreview(avatarUrl)
                       : null,
-                  child: ClipRRect(
+                  child: QingyuAvatar(
+                    imageUrl: avatarUrl,
+                    size: 68,
                     borderRadius: BorderRadius.circular(14),
-                    child: SizedBox(
-                      width: 68,
-                      height: 68,
-                      child: avatarUrl != null && avatarUrl.isNotEmpty
-                          ? Image.network(
-                              avatarUrl,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) => Image.asset(
-                                'assets/avatar.png',
-                                fit: BoxFit.cover,
-                              ),
-                            )
-                          : Image.asset(
-                              'assets/avatar.png',
-                              fit: BoxFit.cover,
-                            ),
-                    ),
                   ),
                 ),
                 const SizedBox(width: 16),
@@ -332,6 +382,15 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                           ],
                         ],
                       ),
+                      if (_remark != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          '昵称：$_originalName',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 13, color: secondary),
+                        ),
+                      ],
                       const SizedBox(height: 6),
                       InkWell(
                         borderRadius: BorderRadius.circular(6),
@@ -366,44 +425,50 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
             ),
           ),
 
-          const SizedBox(height: 8),
+          if (!_isSelf ||
+              widget.onSearchMessages != null ||
+              widget.onClearLocalHistory != null) ...[
+            const SizedBox(height: 8),
 
-          // 资料与会话操作分组
-          Container(
-            color: surface,
-            child: Column(
-              children: [
-                _actionTile(
-                  context,
-                  title: '青屿号（UID）',
-                  trailingValue: '${widget.uid}',
-                  onTap: _copyUid,
-                ),
-                if (widget.onSearchMessages != null) ...[
-                  Container(height: 0.5, color: dividerColor),
-                  _actionTile(
-                    context,
-                    title: '查找聊天内容',
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      widget.onSearchMessages!();
-                    },
-                  ),
+            // 资料与会话操作分组（去掉重复的 UID 栏，新增备注设置）
+            Container(
+              color: surface,
+              child: Column(
+                children: [
+                  if (!_isSelf)
+                    _actionTile(
+                      context,
+                      title: '备注',
+                      trailingValue: _remark ?? '未设置',
+                      onTap: _editRemark,
+                    ),
+                  if (widget.onSearchMessages != null) ...[
+                    if (!_isSelf) Container(height: 0.5, color: dividerColor),
+                    _actionTile(
+                      context,
+                      title: '查找聊天内容',
+                      onTap: () {
+                        Navigator.of(context).pop();
+                        widget.onSearchMessages!();
+                      },
+                    ),
+                  ],
+                  if (widget.onClearLocalHistory != null) ...[
+                    if (!_isSelf || widget.onSearchMessages != null)
+                      Container(height: 0.5, color: dividerColor),
+                    _actionTile(
+                      context,
+                      title: '清空本地聊天记录',
+                      onTap: () async {
+                        await widget.onClearLocalHistory!();
+                        if (context.mounted) Navigator.of(context).pop();
+                      },
+                    ),
+                  ],
                 ],
-                if (widget.onClearLocalHistory != null) ...[
-                  Container(height: 0.5, color: dividerColor),
-                  _actionTile(
-                    context,
-                    title: '清空本地聊天记录',
-                    onTap: () async {
-                      await widget.onClearLocalHistory!();
-                      if (context.mounted) Navigator.of(context).pop();
-                    },
-                  ),
-                ],
-              ],
+              ),
             ),
-          ),
+          ],
 
           if (!_isSelf) ...[
             const SizedBox(height: 8),

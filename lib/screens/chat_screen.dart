@@ -203,9 +203,38 @@ class _ChatPaneState extends State<ChatPane> {
     return uid != null && uid >= 90001;
   }
 
+  void _onRemarksChanged() {
+    if (mounted) setState(() {});
+  }
+
+  String get _headerTitle {
+    final base = _overrideTitle ?? widget.conversation.title;
+    if (_isGroup) {
+      return _cache.resolveGroupDisplayName(
+        _currentUid,
+        widget.conversation.id,
+        base,
+      );
+    }
+    final peerUid = widget.conversation.peerUid;
+    if (peerUid != null) {
+      return _cache.resolveUserDisplayName(_currentUid, '$peerUid', base);
+    }
+    return base;
+  }
+
+  String _resolveSenderName(String senderId, String originalName) {
+    if (_isGroup && senderId == _currentUid) {
+      return _cache.getGroupSelfNickname(_currentUid, widget.conversation.id) ??
+          originalName;
+    }
+    return _cache.resolveUserDisplayName(_currentUid, senderId, originalName);
+  }
+
   @override
   void initState() {
     super.initState();
+    HostLocalCache.remarksVersion.addListener(_onRemarksChanged);
     _inputController.addListener(_onInputChanged);
     _hydrateRoomSync();
     _initLocalCache();
@@ -304,6 +333,7 @@ class _ChatPaneState extends State<ChatPane> {
 
   @override
   void dispose() {
+    HostLocalCache.remarksVersion.removeListener(_onRemarksChanged);
     _inputController.removeListener(_onInputChanged);
     _highlightTimer?.cancel();
     _subscription?.cancel();
@@ -378,7 +408,9 @@ class _ChatPaneState extends State<ChatPane> {
     final filtered = _groupMembers.where((m) {
       if (m.uid.toString() == _currentUid) return false;
       if (q.isEmpty) return true;
-      return m.nickname.toLowerCase().contains(q) ||
+      final display = _resolveSenderName('${m.uid}', m.nickname).toLowerCase();
+      return display.contains(q) ||
+          m.nickname.toLowerCase().contains(q) ||
           m.uid.toString().contains(q);
     }).toList();
     filtered.sort((a, b) {
@@ -1579,7 +1611,7 @@ class _ChatPaneState extends State<ChatPane> {
                         children: [
                           Flexible(
                             child: Text(
-                              _overrideTitle ?? conv.title,
+                              _headerTitle,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -1752,6 +1784,7 @@ class _ChatPaneState extends State<ChatPane> {
                 itemBuilder: (_, idx) {
                   final m = candidates[idx];
                   final isBot = m.userRole == 'bot' || m.uid >= 90001;
+                  final display = _resolveSenderName('${m.uid}', m.nickname);
                   return InkWell(
                     onTap: () => _insertMention(m),
                     child: SizedBox(
@@ -1771,7 +1804,9 @@ class _ChatPaneState extends State<ChatPane> {
                                 children: [
                                   Flexible(
                                     child: Text(
-                                      m.nickname,
+                                      display == m.nickname
+                                          ? m.nickname
+                                          : '$display (${m.nickname})',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
@@ -1829,7 +1864,7 @@ class _ChatPaneState extends State<ChatPane> {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              '引用 ${target.senderName}：${target.content.replaceAll('\n', ' ')}',
+              '引用 ${_resolveSenderName(target.senderId, target.senderName)}：${target.content.replaceAll('\n', ' ')}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -1885,7 +1920,7 @@ class _ChatPaneState extends State<ChatPane> {
         child: Text(
           msg.isMine
               ? '你撤回了一条消息'
-              : '${msg.senderName} 撤回了一条消息',
+              : '${_resolveSenderName(msg.senderId, msg.senderName)} 撤回了一条消息',
           style: TextStyle(
             fontSize: 11,
             color: Haiwu.textSecondary(context),
@@ -1990,7 +2025,7 @@ class _ChatPaneState extends State<ChatPane> {
                     Padding(
                       padding: const EdgeInsets.only(left: 4, bottom: 2),
                       child: Text(
-                        msg.senderName,
+                        _resolveSenderName(msg.senderId, msg.senderName),
                         style: TextStyle(
                           fontSize: 11,
                           color: Haiwu.textSecondary(context),

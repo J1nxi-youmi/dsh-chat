@@ -13,7 +13,6 @@ dependencies:
   http: ^1.2.2
   shared_preferences: ^2.3.2
   url_launcher: ^6.3.1
-  window_manager: ^0.5.1
   # 13.x 为联邦插件，Android 端沿用 flutter.compileSdkVersion，兼容 CI 构建。
   file_picker: ^13.3.3
   # 语音按住说话 + 语音气泡播放（8 秒级短语音）
@@ -22,8 +21,6 @@ dependencies:
   path_provider: ^2.1.4
   # Android APP 内下载 APK 后调起系统安装器
   open_filex: ^4.6.0
-  # 桌面端把图片/文件写进系统剪贴板（复制）
-  pasteboard: ^0.6.0
   # 倒序消息列表：index 0 锚点判定「是否在底部」+ 搜索定位
   scrollable_positioned_list: ^0.3.8
 
@@ -38,9 +35,3 @@ flutter:
   assets:
     - assets/app_icon.png
     - assets/avatar.png
-  fonts:
-    # 仅在 Windows 上使用思源黑体 Medium，解决 96 DPI 灰度抗锯齿发虚问题；Android 保持系统字体。
-    - family: NotoSansSC
-      fonts:
-        - asset: assets/fonts/NotoSansSC-Medium.otf
-          weight: 400

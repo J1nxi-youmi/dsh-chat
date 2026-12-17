@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 
 import '../services/host_storage.dart';
@@ -72,12 +71,9 @@ class Haiwu {
       ];
 }
 
-/// 青屿 Material 3 主题：跟随系统深浅色，并在 Windows 端自动启用思源黑体（NotoSansSC）。
+/// 青屿 Material 3 主题（海雾青屿深/浅双色板）。
 class QingyuTheme {
   static const Color seedColor = Haiwu.brand;
-
-  static String? get _windowsFont =>
-      defaultTargetPlatform == TargetPlatform.windows ? 'NotoSansSC' : null;
 
   static ThemeData light() => _build(Brightness.light);
 
@@ -94,7 +90,7 @@ class QingyuTheme {
       onSurface: dark ? const Color(0xFFE8EDF2) : const Color(0xFF18222F),
     );
 
-    final base = ThemeData(
+    return ThemeData(
       useMaterial3: true,
       brightness: brightness,
       colorScheme: scheme,
@@ -105,13 +101,6 @@ class QingyuTheme {
         thickness: 0.5,
         space: 0.5,
       ),
-    );
-
-    final font = _windowsFont;
-    if (font == null) return base;
-    return base.copyWith(
-      textTheme: base.textTheme.apply(fontFamily: font),
-      primaryTextTheme: base.primaryTextTheme.apply(fontFamily: font),
     );
   }
 }

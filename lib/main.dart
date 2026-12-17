@@ -1,9 +1,6 @@
 import 'dart:async';
-import 'dart:io';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:window_manager/window_manager.dart';
 
 import 'backend/http_qingyu_backend.dart';
 import 'backend/qingyu_backend.dart';
@@ -28,25 +25,8 @@ const String kAppVersion = String.fromEnvironment(
   defaultValue: '1.2.2',
 );
 
-bool get _isDesktopPlatform =>
-    !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
-
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (_isDesktopPlatform) {
-    await windowManager.ensureInitialized();
-    const options = WindowOptions(
-      size: Size(980, 660),
-      minimumSize: Size(780, 560),
-      center: true,
-      title: '青屿',
-      titleBarStyle: TitleBarStyle.normal,
-    );
-    await windowManager.waitUntilReadyToShow(options, () async {
-      await windowManager.show();
-      await windowManager.focus();
-    });
-  }
 
   final storage = HostAuthStorage();
   final themeController = ThemeModeController(storage);

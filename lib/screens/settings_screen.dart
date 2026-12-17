@@ -22,7 +22,6 @@ class MyView extends StatefulWidget {
     required this.onSwitchServer,
     required this.onLogout,
     required this.onPasswordChanged,
-    this.showTitle = true,
   });
 
   final QingyuBackend backend;
@@ -31,7 +30,6 @@ class MyView extends StatefulWidget {
   final VoidCallback onSwitchServer;
   final Future<void> Function() onLogout;
   final Future<void> Function() onPasswordChanged;
-  final bool showTitle;
 
   @override
   State<MyView> createState() => _MyViewState();
@@ -140,27 +138,26 @@ class _MyViewState extends State<MyView> {
 
     return Column(
       children: [
-        if (widget.showTitle)
-          SafeArea(
-            bottom: false,
-            child: SizedBox(
-              height: 52,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '我的',
-                    style: TextStyle(
-                      fontSize: 19,
-                      fontWeight: FontWeight.w700,
-                      color: Haiwu.textPrimary(context),
-                    ),
+        SafeArea(
+          bottom: false,
+          child: SizedBox(
+            height: 52,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  '我的',
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                    color: Haiwu.textPrimary(context),
                   ),
                 ),
               ),
             ),
           ),
+        ),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 110),
@@ -363,48 +360,6 @@ class _MyViewState extends State<MyView> {
               color: Haiwu.textSecondary(context),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 桌面端从旧入口打开设置时用的壳（手机端不再用它，改走「我的」Tab）。
-class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({
-    super.key,
-    required this.backend,
-    required this.appVersion,
-    required this.themeController,
-    required this.onSwitchServer,
-    required this.onLogout,
-    required this.onPasswordChanged,
-  });
-
-  final QingyuBackend backend;
-  final String appVersion;
-  final ThemeModeController themeController;
-  final VoidCallback onSwitchServer;
-  final Future<void> Function() onLogout;
-  final Future<void> Function() onPasswordChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('设置')),
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680),
-          child: MyView(
-            backend: backend,
-            appVersion: appVersion,
-            themeController: themeController,
-            onSwitchServer: onSwitchServer,
-            onLogout: onLogout,
-            onPasswordChanged: onPasswordChanged,
-            showTitle: false,
-          ),
         ),
       ),
     );
